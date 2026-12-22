@@ -1,0 +1,17 @@
+# secrets
+.dev.vars
+.env
+.env.*
+!.env.example
+
+# private persona, prompts, notes, tunnel config
+local-node/private/
+
+# models and build output
+*.gguf
+.wrangler/
+node_modules/
+dist/
+
+# stray duplicates
+* - Copy.*

@@ -9,7 +9,7 @@ Runs the private-mode model on the owner's PC with [Ollama](https://ollama.com).
    setx OLLAMA_FLASH_ATTENTION 1
    setx OLLAMA_KV_CACHE_TYPE q8_0
    ```
-2. Download a 4B model at Q4 and give it the alias the Modelfile uses:
+2. Download the chosen 4B model at Q4 (see [MODELS.md](MODELS.md)) and give it the alias the Modelfile uses. Leave out any separate vision (`mmproj`) file, because it takes GPU memory we need:
    ```powershell
    ollama pull <model>
    ollama cp <model> companion-base
@@ -20,12 +20,15 @@ Runs the private-mode model on the owner's PC with [Ollama](https://ollama.com).
    ```
 4. Load it, then check it. `ollama ps` must show **100% GPU** and a context of **8192**:
    ```powershell
-   ollama run companion-local "hi"
+   ollama run companion-local --think=false "hi"
    ollama ps
    ```
 
+## When calling it from code
+Always send `"think": false`. The model otherwise writes hidden reasoning before each reply, which makes it slow.
+
 ## If it is slow
-- **Not 100% GPU, or it fails to load:** only about 400 MB of GPU memory is spare. Close games and other heavy apps.
+- **Not 100% GPU, or it fails to load:** only about 0.4 to 0.7 GB of GPU memory is spare. Close games and other heavy apps.
 - **The first load takes a minute or more:** this is normal when the model is not in memory yet. Later loads take a few seconds.
 - **Slow only in the Ollama app:** use `companion-local`, or lower the app's context length to 8k.
 

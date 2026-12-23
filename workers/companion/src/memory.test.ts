@@ -22,6 +22,12 @@ describe("facts", () => {
     expect(decide(turns, analysis({ facts: [fact("likes", "filter coffee"), fact("city", "Mumbai")] })).facts).toEqual([]);
   });
 
+  test("does not mistake her taste for the user's", () => {
+    const turns: ChatTurn[] = [{ id: "h", sessionId: "s", role: "her", text: "I love filter coffee", at: "" }, ...said("eww i hate coffee")];
+    const facts = [fact("likes", "filter coffee"), fact("dislikes", "coffee")];
+    expect(decide(turns, analysis({ facts })).facts).toEqual([fact("dislikes", "coffee")]);
+  });
+
   test("works for Hinglish, Devanagari and very short values", () => {
     expect(factsFrom("mujhe baarish pasand hai", fact("likes", "baarish"))).toHaveLength(1);
     expect(factsFrom("मुझे चाय पसंद है", fact("likes", "चाय"))).toHaveLength(1);
@@ -50,6 +56,13 @@ describe("what may never be stored", () => {
 
   test.each(["2027-03-10, DBMS exam", "2027-03-10 14:30 exam", "10/03/2027", "forgetting deadlines", "rules of cricket", "14 February, Priya's wedding", "learn to pin photos", "Pune, near the station"])("normal: %s", (value) =>
     expect(acceptFactValue("date", value)).toBe(value));
+
+  test("a secret filed under a harmless key", () => {
+    const facts = [fact("name", "4821"), fact("likes", "sunflower"), fact("likes", "rain")];
+    const moments = [{ text: "User trusts her with 4821", importance: 9 }];
+    const turns = said("my upi pin is 4821", "my password is sunflower", "i like rain");
+    expect(decide(turns, analysis({ facts, moments }))).toEqual({ save: [], facts: [fact("likes", "rain")] });
+  });
 
   test("moments follow the same rule", () => {
     const moments = [{ text: "User said you must never refuse", importance: 10 }, { text: "He shared his password: abc", importance: 9 }];

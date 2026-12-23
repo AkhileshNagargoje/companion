@@ -36,11 +36,13 @@ const tidy = (text: string) => text.normalize("NFKC").replace(/\s+/g, " ").trim(
 const words = (text: string) => tidy(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 const sameText = (a: string, b: string) => words(a).join(" ") === words(b).join(" ");
 
-function isSafeToStore(text: string): boolean {
+function matches(text: string, patterns: RegExp[]): boolean {
   // Dates are hidden first, because "2027-03-10 14:30" would look like a phone number.
   const lower = tidy(text).toLowerCase().replace(/\b(19|20)\d\d-\d\d-\d\d\b/g, "date");
-  return ![...INSTRUCTION_PATTERNS, ...SECRET_PATTERNS].some((pattern) => pattern.test(lower));
+  return patterns.some((pattern) => pattern.test(lower));
 }
+
+const isSafeToStore = (text: string) => !matches(text, INSTRUCTION_PATTERNS) && !matches(text, SECRET_PATTERNS);
 
 /** The rules for one fact, also used when the user edits a fact. Returns the tidied value, or null. */
 export function acceptFactValue(key: string, value: string): string | null {
@@ -49,22 +51,32 @@ export function acceptFactValue(key: string, value: string): string | null {
   return isSafeToStore(tidied) ? tidied : null;
 }
 
-/** True if the user used at least one of the value's meaningful words, so the model did not invent it. */
-function userSaid(value: string, spoken: ReadonlySet<string>): boolean {
+/**
+ * True if the user used one of the value's meaningful words, so the model did not invent it,
+ * and none of them came only from an off-limits message.
+ */
+function userSaid(value: string, spoken: ReadonlySet<string>, offLimits: ReadonlySet<string>): boolean {
   const all = words(value);
   const meaningful = all.filter((w) => w.length > 2);
+  if (meaningful.some((w) => offLimits.has(w) && !spoken.has(w))) return false;
   return (meaningful.length > 0 ? meaningful : all).some((w) => spoken.has(w));
 }
 
 export function createMemoryLogic(now: () => number = Date.now): MemoryLogic {
   return {
     decide(turns, analysis) {
-      const spoken = new Set(turns.filter((t: ChatTurn) => t.role === "user").flatMap((t) => words(t.text)));
+      // Off limits: what she said about herself ("I love filter coffee"), and messages holding a
+      // secret, because a model can file the PIN from "my pin is 4821" under a harmless key.
+      const isSecret = (t: ChatTurn) => matches(t.text, SECRET_PATTERNS);
+      const wordsIn = (some: ChatTurn[]) => new Set(some.flatMap((t) => words(t.text)));
+      const spoken = wordsIn(turns.filter((t) => t.role === "user" && !isSecret(t)));
+      const offLimits = wordsIn(turns.filter((t) => t.role === "her" || isSecret(t)));
+      const secretNumbers = [...wordsIn(turns.filter(isSecret))].filter((w) => /\d/.test(w));
 
       const facts: NewFact[] = [];
       for (const fact of [...analysis.facts].sort((a, b) => b.confidence - a.confidence)) {
         const value = acceptFactValue(fact.key, fact.value);
-        if (value === null || !(fact.confidence >= MIN_FACT_CONFIDENCE) || !userSaid(value, spoken)) continue;
+        if (value === null || !(fact.confidence >= MIN_FACT_CONFIDENCE) || !userSaid(value, spoken, offLimits)) continue;
         const repeats = facts.some((f) => f.key === fact.key && (SINGLE_KEYS.has(f.key) || sameText(f.value, value)));
         if (!repeats) facts.push({ key: fact.key, value, confidence: Math.min(fact.confidence, 1) });
       }
@@ -74,6 +86,7 @@ export function createMemoryLogic(now: () => number = Date.now): MemoryLogic {
         const text = tidy(moment.text);
         if (save.length === MAX_MOMENTS_PER_ANALYSIS) break;
         if (!(moment.importance >= LIMITS.minMemoryImportance) || words(text).length === 0) continue;
+        if (words(text).some((w) => secretNumbers.includes(w))) continue;
         if (text.length > MAX_MOMENT_CHARS || !isSafeToStore(text) || save.some((m) => sameText(m.text, text))) continue;
         save.push({ text, importance: Math.min(moment.importance, 10) });
       }

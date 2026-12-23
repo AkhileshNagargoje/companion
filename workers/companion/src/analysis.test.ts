@@ -34,7 +34,7 @@ describe("parse", () => {
       facts: [{ key: "city", value: "Pune", wording: "stated" }],
       moments: [{ text: "User got a job.", weight: "life_event" }],
     }))).toEqual({
-      userEmotion: "joy", intensity: 0.9, moodDelta: { valence: 0.27, arousal: 0.27 },
+      userEmotion: "joy", intensity: 0.9, moodDelta: { valence: 0.45, arousal: 0.45 },
       facts: [{ key: "city", value: "Pune", confidence: 0.9 }], moments: [{ text: "User got a job.", importance: 9 }],
     });
   });

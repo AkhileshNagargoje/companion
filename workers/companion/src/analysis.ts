@@ -14,16 +14,16 @@ const IMPORTANCE = { small_talk: 2, ordinary: 4, meaningful: 7, life_event: 9 } 
 
 /**
  * How the user's emotion moves her mood at full strength. Worked out here, not by the model,
- * so chat text cannot steer it. Anger only makes her more attentive, never upset with the user.
+ * so chat text cannot steer it. Anger makes her worried for the user, never upset with them.
  */
 const MOOD_SHIFT: Record<UserEmotion, AnalysisResult["moodDelta"]> = {
-  joy: { valence: 0.3, arousal: 0.3 },
-  love: { valence: 0.3, arousal: 0.1 },
-  sadness: { valence: -0.25, arousal: -0.1 },
-  stress: { valence: -0.15, arousal: 0.1 },
-  anger: { valence: -0.1, arousal: 0.1 },
-  fear: { valence: -0.2, arousal: 0.15 },
-  boredom: { valence: 0, arousal: -0.1 },
+  joy: { valence: 0.5, arousal: 0.5 },
+  love: { valence: 0.4, arousal: -0.4 },
+  sadness: { valence: -0.7, arousal: -0.1 },
+  stress: { valence: -0.55, arousal: 0.1 },
+  anger: { valence: -0.55, arousal: 0.1 },
+  fear: { valence: -0.7, arousal: 0.2 },
+  boredom: { valence: 0, arousal: -0.3 },
   neutral: { valence: 0, arousal: 0 },
 };
 

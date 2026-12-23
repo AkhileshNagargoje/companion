@@ -42,7 +42,8 @@ function matches(text: string, patterns: RegExp[]): boolean {
   return patterns.some((pattern) => pattern.test(lower));
 }
 
-const isSafeToStore = (text: string) => !matches(text, INSTRUCTION_PATTERNS) && !matches(text, SECRET_PATTERNS);
+/** False for text that instructs the model or holds a secret. */
+export const isSafeToStore = (text: string) => !matches(text, INSTRUCTION_PATTERNS) && !matches(text, SECRET_PATTERNS);
 
 /** The rules for one fact, also used when the user edits a fact. Returns the tidied value, or null. */
 export function acceptFactValue(key: string, value: string): string | null {

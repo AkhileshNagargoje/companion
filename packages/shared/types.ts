@@ -17,7 +17,13 @@ export const LIMITS = {
   messagesPerDay: 40,
   messageChars: 2000,
   replyTokens: 300,
-  recentTurns: 10,
+  /**
+   * The prompt keeps this many recent turns. It grows from min to max, then the oldest
+   * `summariseEveryTurns` are folded into the summary together. Dropping one turn per
+   * message would change the start of the prompt and slow the local model (DESIGN.md 5.3).
+   */
+  recentTurnsMin: 10,
+  recentTurnsMax: 20,
   recalledMemories: 4,
   analyseEveryTurns: 3,
   summariseEveryTurns: 10,

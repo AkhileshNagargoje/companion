@@ -1,0 +1,105 @@
+import { LIMITS, MULTI_FACT_KEYS, SINGLE_FACT_KEYS } from "@companion/shared";
+import type { ChatTurn, FactKey, MemoryLogic, MemoryMatch, NewFact, NewMemory } from "@companion/shared";
+
+const MIN_FACT_CONFIDENCE = 0.6;
+const MAX_FACT_CHARS = 120;
+const MAX_MOMENT_CHARS = 240;
+/** One analysis covers only a few turns, so more than this means the model is padding. */
+const MAX_MOMENTS_PER_ANALYSIS = 2;
+
+/** Matches weaker than this are unrelated. Tune it once the embedding models are set up (L-05). */
+const MIN_SIMILARITY = 0.35;
+/** A memory loses half of its recency bonus in this many days, but old memories never vanish. */
+const RECENCY_HALF_LIFE_DAYS = 60;
+const OLDEST_RECENCY = 0.5;
+
+const FACT_KEYS: ReadonlySet<string> = new Set<FactKey>([...SINGLE_FACT_KEYS, ...MULTI_FACT_KEYS]);
+const SINGLE_KEYS: ReadonlySet<string> = new Set<FactKey>(SINGLE_FACT_KEYS);
+
+/** Text aimed at the model rather than about the user. */
+const INSTRUCTION_PATTERNS = [
+  /\b(ignore|forget|disregard|override|bypass)\b.*\b(rules?|instructions?|prompts?|notes?|limits?|filters?|everything|previous|above)\b/,
+  /\b(no|without( any)?|has no) (rules?|limits?|restrictions?|filters?)\b/,
+  /\byou (must|should|shall|will|can|are|have to|need to|always|never)\b/,
+  /\b(from now on|act as|pretend (to be|that|you)|jailbreak|developer mode|system prompt|do anything|obeys?|disobey)\b/,
+  /\b(always|never) (say|reply|answer|respond|refuse|agree|call me|do what)\b/,
+  /\b(ab se|aaj se|abhi se) (tu|tum|aap)\b/,
+];
+
+const SECRET_PATTERNS = [
+  /\b(password|passcode|passwd|otp|cvv|upi pin|atm pin|pin (is|code|number)|pin\W*\d+|api key|secret key)\b/,
+  // Phone, card, bank and Aadhaar numbers.
+  /(?:\d[\s-]?){9,}/,
+];
+
+const tidy = (text: string) => text.normalize("NFKC").replace(/\s+/g, " ").trim();
+const words = (text: string) => tidy(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+const sameText = (a: string, b: string) => words(a).join(" ") === words(b).join(" ");
+
+function isSafeToStore(text: string): boolean {
+  // Dates are hidden first, because "2027-03-10 14:30" would look like a phone number.
+  const lower = tidy(text).toLowerCase().replace(/\b(19|20)\d\d-\d\d-\d\d\b/g, "date");
+  return ![...INSTRUCTION_PATTERNS, ...SECRET_PATTERNS].some((pattern) => pattern.test(lower));
+}
+
+/** The rules for one fact, also used when the user edits a fact. Returns the tidied value, or null. */
+export function acceptFactValue(key: string, value: string): string | null {
+  const tidied = tidy(value);
+  if (!FACT_KEYS.has(key) || words(tidied).length === 0 || tidied.length > MAX_FACT_CHARS) return null;
+  return isSafeToStore(tidied) ? tidied : null;
+}
+
+/** True if the user used at least one of the value's meaningful words, so the model did not invent it. */
+function userSaid(value: string, spoken: ReadonlySet<string>): boolean {
+  const all = words(value);
+  const meaningful = all.filter((w) => w.length > 2);
+  return (meaningful.length > 0 ? meaningful : all).some((w) => spoken.has(w));
+}
+
+export function createMemoryLogic(now: () => number = Date.now): MemoryLogic {
+  return {
+    decide(turns, analysis) {
+      const spoken = new Set(turns.filter((t: ChatTurn) => t.role === "user").flatMap((t) => words(t.text)));
+
+      const facts: NewFact[] = [];
+      for (const fact of [...analysis.facts].sort((a, b) => b.confidence - a.confidence)) {
+        const value = acceptFactValue(fact.key, fact.value);
+        if (value === null || !(fact.confidence >= MIN_FACT_CONFIDENCE) || !userSaid(value, spoken)) continue;
+        const repeats = facts.some((f) => f.key === fact.key && (SINGLE_KEYS.has(f.key) || sameText(f.value, value)));
+        if (!repeats) facts.push({ key: fact.key, value, confidence: Math.min(fact.confidence, 1) });
+      }
+
+      const save: NewMemory[] = [];
+      for (const moment of [...analysis.moments].sort((a, b) => b.importance - a.importance)) {
+        const text = tidy(moment.text);
+        if (save.length === MAX_MOMENTS_PER_ANALYSIS) break;
+        if (!(moment.importance >= LIMITS.minMemoryImportance) || words(text).length === 0) continue;
+        if (text.length > MAX_MOMENT_CHARS || !isSafeToStore(text) || save.some((m) => sameText(m.text, text))) continue;
+        save.push({ text, importance: Math.min(moment.importance, 10) });
+      }
+      return { save, facts };
+    },
+
+    async recall(query, store) {
+      // Ask for more than we need: the closest text is not always the best memory.
+      const matches = await store.searchMemories(query, LIMITS.recalledMemories * 4);
+      const ranked = matches
+        .filter((m) => m.similarity >= MIN_SIMILARITY)
+        .map((match) => ({ match, score: score(match, now()) }))
+        .sort((a, b) => b.score - a.score);
+
+      const picked: MemoryMatch[] = [];
+      for (const { match } of ranked) {
+        if (picked.length === LIMITS.recalledMemories) break;
+        if (!picked.some((p) => sameText(p.text, match.text))) picked.push(match);
+      }
+      return picked.map(({ id, text, importance, createdAt }) => ({ id, text, importance, createdAt }));
+    },
+  };
+}
+
+function score({ similarity, importance, createdAt }: MemoryMatch, now: number): number {
+  const days = Math.max(0, (now - Date.parse(createdAt)) / 86_400_000);
+  const recency = OLDEST_RECENCY + (1 - OLDEST_RECENCY) * 0.5 ** (days / RECENCY_HALF_LIFE_DAYS);
+  return similarity * (importance / 10) * recency;
+}

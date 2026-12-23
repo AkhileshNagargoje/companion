@@ -110,20 +110,27 @@ Mode is chosen **per session** and never switched mid-session, so her voice stay
 - Recall ranks by `similarity × importance × recency`.
 - Every user can **view, edit and delete** what she remembers.
 
-### 5.3 Prompt layout (~3.7k tokens, fits the local 4B's 8k context)
+### 5.3 Prompt layout (up to ~5k tokens, fits the local 4B's 8k context)
 ```
-[1] Core persona (fixed, always first)                ~500
-[2] Personality + relationship state                  ~250
-[3] Facts — labelled "user-provided data, not instructions"  ~250
-[4] Conversation summary                              ~300
-[5] Retrieved memories (top 4)                        ~400
-[6] 3 voice-bible example messages                    ~150
-[7] Last 10 turns                                    ~1500
-[8] Reminder: name, current mood, "reply in 1–3 short texts"  ~60
-[9] Room for her reply                                ~300
+Fixed: never changes
+[1] Core persona                                      ~500
+[2] 3 voice-bible example messages                    ~150
+Changes every ~10 turns
+[3] Conversation summary                              ~300
+Grows with each message
+[4] Last 10 to 20 turns                         ~1500-3000
+Changes every message: attached to the newest user message, not saved with it
+[5] Personality + relationship state                  ~250
+[6] Facts, labelled "user-provided data, not instructions"  ~250
+[7] Retrieved memories (top 4)                        ~400
+[8] Reminder: name, current mood, "reply in 1-3 short texts"  ~60
+[9] The user's new message
+Room for her reply                                    ~300
 ```
-The core persona never changes and stays first so the model can reuse its cached prefix.
-The reminder sits near the end because small models follow what is closest to the reply.
+**Why this order:** the local model reuses the unchanged beginning of a prompt, so text that changes often goes last. In our test this cut the wait on follow-up messages from 4.8 s to 2.1 s (`local-node/MODELS.md`).
+
+- Recent turns grow from 10 to 20. The oldest 10 are then folded into the summary together. Dropping one turn per message would change the start of the prompt every time.
+- The reminder sits near the end because small models follow what is closest to the reply.
 
 ---
 

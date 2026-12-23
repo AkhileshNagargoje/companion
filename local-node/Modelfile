@@ -1,0 +1,10 @@
+# Settings for the private-mode model. Setup steps: README.md
+# "companion-base" is a local alias for whichever model is being tested.
+FROM companion-base
+
+# Ollama's automatic choice put only 66% of the model on a 4 GB GPU. 99 means "all layers".
+PARAMETER num_gpu 99
+PARAMETER num_ctx 8192
+
+PARAMETER temperature 0.8
+PARAMETER num_predict 300

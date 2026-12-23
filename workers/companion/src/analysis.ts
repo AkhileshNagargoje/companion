@@ -1,4 +1,6 @@
 import type { AnalysisResult, ChatTurn, FactKey, Mode, ModelRequest, NewFact, NewMemory, UserEmotion } from "@companion/shared";
+import { choice, keysOf, objectSchema, pick, readJson, records } from "./model-json.ts";
+import { transcript } from "./transcript.ts";
 
 /**
  * Reads a few turns and reports the user's emotion, new facts and moments worth keeping.
@@ -43,33 +45,28 @@ const KEY_NOTES: Record<FactKey, string> = {
 const MAX_FACTS = 5;
 const MAX_MOMENTS = 2;
 
-const keysOf = <T extends object>(o: T) => Object.keys(o) as (keyof T & string)[];
-const object = (properties: Record<string, unknown>) =>
-  ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
-
 /**
- * Ollama writes the properties in alphabetical order. The names are chosen so that a fact comes
- * before how sure it is, and a moment before its weight.
+ * The names put a fact before how sure it is, and a moment before its weight (see `objectSchema`).
  * The router sends this as the output format for every "analysis" call.
  */
-export const ANALYSIS_SCHEMA = object({
-  emotion: { type: "string", enum: keysOf(MOOD_SHIFT) },
-  intensity: { type: "string", enum: keysOf(INTENSITY) },
+export const ANALYSIS_SCHEMA = objectSchema({
+  emotion: choice(MOOD_SHIFT),
+  intensity: choice(INTENSITY),
   facts: {
     type: "array",
     maxItems: MAX_FACTS,
-    items: object({
-      key: { type: "string", enum: keysOf(KEY_NOTES) },
+    items: objectSchema({
+      key: choice(KEY_NOTES),
       value: { type: "string" },
-      wording: { type: "string", enum: keysOf(CONFIDENCE) },
+      wording: choice(CONFIDENCE),
     }),
   },
   moments: {
     type: "array",
     maxItems: MAX_MOMENTS,
-    items: object({
+    items: objectSchema({
       text: { type: "string" },
-      weight: { type: "string", enum: keysOf(IMPORTANCE) },
+      weight: choice(IMPORTANCE),
     }),
   },
 });
@@ -129,13 +126,11 @@ ${EXAMPLES.map(({ chat, answer }) => `${chat}\n${JSON.stringify(answer)}`).join(
 Most chats have no new facts. When unsure, leave the list empty. Answer with JSON only.`;
 
 export function buildAnalysisRequest(mode: Mode, turns: ChatTurn[]): ModelRequest {
-  // One line per turn, so a message cannot fake a line from the other person.
-  const chat = turns.map(({ role, text }) => `${role === "user" ? "USER" : "HER"}: ${text.replace(/\s+/g, " ").trim()}`);
   return {
     mode,
     task: "analysis",
     system: SYSTEM,
-    messages: [{ role: "user", text: `<chat>\n${chat.join("\n")}\n</chat>` }],
+    messages: [{ role: "user", text: transcript(turns) }],
     maxTokens: 500,
   };
 }
@@ -167,21 +162,4 @@ export function parseAnalysis(answer: string): AnalysisResult | null {
     facts: facts.slice(0, MAX_FACTS),
     moments: moments.slice(0, MAX_MOMENTS),
   };
-}
-
-function pick<T extends object>(table: T, key: unknown): T[keyof T] | undefined {
-  return typeof key === "string" && Object.hasOwn(table, key) ? table[key as keyof T] : undefined;
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const records = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
-
-/** Models sometimes wrap JSON in a code fence or a sentence. */
-function readJson(answer: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(answer.slice(answer.indexOf("{"), answer.lastIndexOf("}") + 1));
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
 }

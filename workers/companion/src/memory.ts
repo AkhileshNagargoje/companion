@@ -42,8 +42,11 @@ function matches(text: string, patterns: RegExp[]): boolean {
   return patterns.some((pattern) => pattern.test(lower));
 }
 
+/** True for text with a PIN, password, code or long number. */
+export const holdsSecret = (text: string) => matches(text, SECRET_PATTERNS);
+
 /** False for text that instructs the model or holds a secret. */
-export const isSafeToStore = (text: string) => !matches(text, INSTRUCTION_PATTERNS) && !matches(text, SECRET_PATTERNS);
+export const isSafeToStore = (text: string) => !matches(text, INSTRUCTION_PATTERNS) && !holdsSecret(text);
 
 /** The rules for one fact, also used when the user edits a fact. Returns the tidied value, or null. */
 export function acceptFactValue(key: string, value: string): string | null {
@@ -68,7 +71,7 @@ export function createMemoryLogic(now: () => number = Date.now): MemoryLogic {
     decide(turns, analysis) {
       // Off limits: what she said about herself ("I love filter coffee"), and messages holding a
       // secret, because a model can file the PIN from "my pin is 4821" under a harmless key.
-      const isSecret = (t: ChatTurn) => matches(t.text, SECRET_PATTERNS);
+      const isSecret = (t: ChatTurn) => holdsSecret(t.text);
       const wordsIn = (some: ChatTurn[]) => new Set(some.flatMap((t) => words(t.text)));
       const spoken = wordsIn(turns.filter((t) => t.role === "user" && !isSecret(t)));
       const offLimits = wordsIn(turns.filter((t) => t.role === "her" || isSecret(t)));

@@ -134,7 +134,9 @@ describe("local node", () => {
   });
 
   test("embeds, and rejects a wrong number of results", async () => {
-    expect(await node(() => Response.json({ embeddings: [[1, 2]] })).provider.embed(["a"])).toEqual([[1, 2]]);
+    const { provider, body } = node(() => Response.json({ embeddings: [[1, 2]] }));
+    expect(await provider.embed(["a"])).toEqual([[1, 2]]);
+    expect(body()).toMatchObject({ model: "embed", input: ["a"], options: { num_gpu: 0 } });
     expect(await reason(() => node(() => Response.json({ embeddings: [[1]] })).provider.embed(["a", "b"]))).toBe("error");
     expect(await reason(() => node(() => new Response("oops")).provider.embed(["a"]))).toBe("error");
   });

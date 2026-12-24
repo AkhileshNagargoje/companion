@@ -24,6 +24,13 @@ Runs the private-mode model on the owner's PC with [Ollama](https://ollama.com).
    ollama ps
    ```
 
+## Memory search
+Private mode finds memories with a second, small model (274 MB). It runs on the processor, so it takes no GPU memory:
+
+```
+ollama pull nomic-embed-text
+```
+
 ## When calling it from code
 Always send `"think": false`. The model otherwise writes hidden reasoning before each reply, which makes it slow.
 

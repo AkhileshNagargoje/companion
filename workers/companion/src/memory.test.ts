@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { acceptFactValue, createMemoryLogic } from "./memory.ts";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");
-const { decide, recall } = createMemoryLogic(() => NOW);
+const { decide, recall } = createMemoryLogic({ now: () => NOW });
 
 const said = (...texts: string[]): ChatTurn[] => texts.map((text, i) => ({ id: `${i}`, sessionId: "s", role: "user", text, at: "" }));
 const analysis = (over: Partial<AnalysisResult>): AnalysisResult => ({
@@ -92,13 +92,22 @@ describe("recall", () => {
   });
 
   test("a clearly better old memory still wins", async () => {
-    expect(await find(match("new, vague", 0.45, 7, 0), match("old, exact", 0.95, 9, 1000))).toEqual(["old, exact", "new, vague"]);
+    expect(await find(match("new, vague", 0.5, 7, 0), match("old, exact", 0.95, 9, 1000))).toEqual(["old, exact", "new, vague"]);
   });
 
   test("returns at most four, without unrelated or repeated ones", async () => {
     const many = Array.from({ length: 8 }, (_, i) => match(`m${i}`, 0.9 - i / 100, 8, 1));
     expect(await find(...many)).toEqual(["m0", "m1", "m2", "m3"]);
     expect(await find(match("Got the job", 0.9, 8, 1), match("got the job!", 0.8, 8, 2), match("unrelated", 0.1, 10, 0))).toEqual(["Got the job"]);
+  });
+
+  test("the right memory beats a more important one about something else", async () => {
+    expect(await find(match("sister's wedding", 0.5, 10, 1), match("won a hackathon", 0.62, 7, 1))).toEqual(["won a hackathon", "sister's wedding"]);
+  });
+
+  test("the cut-off can be set for another embedding model", async () => {
+    const store = { searchMemories: async () => [match("a", 0.6, 8, 1)] } as unknown as CompanionStore;
+    expect(await createMemoryLogic({ now: () => NOW, minSimilarity: 0.7 }).recall("q", store)).toEqual([]);
   });
 
   test("does not leak the similarity score into the memory", async () => {

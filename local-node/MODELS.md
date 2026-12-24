@@ -36,6 +36,19 @@ B reuses prompts too: in a long chat, whole replies took about 15 s the first ti
 
 Measured on A. Ollama's automatic choice put 66% of the model on the GPU, and a 67-token prompt took 13.3 s to read. With `num_gpu 99` it was 100% and 0.4 s.
 
+## Memory search
+
+`nomic-embed-text` on the processor: about 35 ms per search. Tested with 40 made-up memories, 16 messages about one of them, and 8 small-talk messages:
+
+| Ranking | Right memory first | Right memory in the top four | Unrelated memories brought up in small talk |
+|---|---|---|---|
+| Before: similarity x importance | 8 of 16 | 12 of 16 | 4.0 on average |
+| Now: spread out from a 0.45 cut-off | 10 of 16 | 14 of 16 | 1.1 on average |
+
+- It works better without the `search_query:` and `search_document:` prefixes, so we leave them out.
+- Hinglish is weaker: "kutte ki yaad aa rahi hai" did not find the memory about the dog.
+- The cut-off fits only this model. Measure it again for the one used in safe mode.
+
 ## Still to test
 - [ ] The 30-message script with her real persona and the final prompts
 - [ ] The laptop's performance mode (the GPU stayed at 1170 MHz and about 17 W)

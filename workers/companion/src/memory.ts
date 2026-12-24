@@ -7,8 +7,12 @@ const MAX_MOMENT_CHARS = 240;
 /** One analysis covers only a few turns, so more than this means the model is padding. */
 const MAX_MOMENTS_PER_ANALYSIS = 2;
 
-/** Matches weaker than this are unrelated. Tune it once the embedding models are set up (L-05). */
-const MIN_SIMILARITY = 0.35;
+/**
+ * Matches weaker than this are treated as unrelated. The right value depends on the embedding
+ * model, so measure it again for each one. This is for `nomic-embed-text` in private mode,
+ * where unrelated small talk scores up to 0.45.
+ */
+const NOMIC_MIN_SIMILARITY = 0.45;
 /** A memory loses half of its recency bonus in this many days, but old memories never vanish. */
 const RECENCY_HALF_LIFE_DAYS = 60;
 const OLDEST_RECENCY = 0.5;
@@ -66,7 +70,7 @@ function userSaid(value: string, spoken: ReadonlySet<string>, offLimits: Readonl
   return (meaningful.length > 0 ? meaningful : all).some((w) => spoken.has(w));
 }
 
-export function createMemoryLogic(now: () => number = Date.now): MemoryLogic {
+export function createMemoryLogic({ now = Date.now, minSimilarity = NOMIC_MIN_SIMILARITY }: { now?: () => number; minSimilarity?: number } = {}): MemoryLogic {
   return {
     decide(turns, analysis) {
       // Off limits: what she said about herself ("I love filter coffee"), and messages holding a
@@ -101,8 +105,8 @@ export function createMemoryLogic(now: () => number = Date.now): MemoryLogic {
       // Ask for more than we need: the closest text is not always the best memory.
       const matches = await store.searchMemories(query, LIMITS.recalledMemories * 4);
       const ranked = matches
-        .filter((m) => m.similarity >= MIN_SIMILARITY)
-        .map((match) => ({ match, score: score(match, now()) }))
+        .filter((m) => m.similarity >= minSimilarity)
+        .map((match) => ({ match, score: score(match, now(), minSimilarity) }))
         .sort((a, b) => b.score - a.score);
 
       const picked: MemoryMatch[] = [];
@@ -115,8 +119,11 @@ export function createMemoryLogic(now: () => number = Date.now): MemoryLogic {
   };
 }
 
-function score({ similarity, importance, createdAt }: MemoryMatch, now: number): number {
+function score({ similarity, importance, createdAt }: MemoryMatch, now: number, minSimilarity: number): number {
   const days = Math.max(0, (now - Date.parse(createdAt)) / 86_400_000);
   const recency = OLDEST_RECENCY + (1 - OLDEST_RECENCY) * 0.5 ** (days / RECENCY_HALF_LIFE_DAYS);
-  return similarity * (importance / 10) * recency;
+  // Scores sit close together, so they are spread out from the cut-off. Otherwise an important
+  // memory about something else would beat the right one.
+  const closeness = (similarity - minSimilarity) / (1 - minSimilarity);
+  return closeness * (importance / 10) * recency;
 }

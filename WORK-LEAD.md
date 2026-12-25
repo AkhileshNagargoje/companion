@@ -26,7 +26,7 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 | Private-mode chat model | A local 4B model at Q4 (decided in L-02) |
 | Local embeddings | `nomic-embed-text` (Ollama) |
 | Local memory store | SQLite on your PC (private mode only) |
-| Exposing the PC | Cloudflare Tunnel (`cloudflared`) + Cloudflare Access service token |
+| Exposing the PC | Cloudflare Tunnel (`cloudflared`) + Workers VPC. Free while in beta, needs no domain |
 | Cloud model routing | `router.ts` and `cloud.ts`, called directly |
 | Safe-mode chat, summary, reflection, analysis | Gemma 4 26B on Cloudflare Workers AI |
 | Optional extra for analysis | Groq API (free tier), if the daily limit gets tight |
@@ -54,8 +54,8 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
   Done when: one model picked, results in `local-node/MODELS.md`.
 - [ ] **L-03 Modelfile** — temperature, top_p, context, stop tokens for the chosen model.
   Needs: L-02.
-- [ ] **L-04 Tunnel + Access** — Cloudflare Tunnel from your PC, Access service token so only the Worker can call it. Hostname kept as a secret, never in the repo.
-  Done when: Worker reaches Ollama; a request without the token is refused.
+- [x] **L-04 PC link** — Cloudflare Tunnel from your PC plus a Workers VPC service, so only our own Workers can call it. No public address.
+  Done when: Worker reaches Ollama; the PC has no public hostname; link off → "offline".
 - [ ] **L-05 Local embeddings** — `nomic-embed` in Ollama for private mode.
 
 ## Prompts

@@ -40,7 +40,7 @@ Companion Durable Object (one per user)
    │                 Workers AI → embeddings (EmbeddingGemma 2) · Llama Guard
    │                 Vectorize  → memories (namespace = userId)
    │
-   └─ PRIVATE path → Cloudflare Tunnel + Access token → owner's PC
+   └─ PRIVATE path → Workers VPC → Cloudflare Tunnel → owner's PC
                      Ollama: local 4B → chat, summary, analysis,
                      reflection, embeddings — all local
 D1: users, 18+ confirmation, owner allow-list, invites, audit log
@@ -56,7 +56,7 @@ D1: users, 18+ confirmation, owner allow-list, invites, audit log
 | Vectorize | Long-term episodic memories, one namespace per user |
 | Workers AI | Safe-mode chat, summary, reflection, embeddings and Llama Guard checks |
 | Router | Single entry point for all models: picks by mode, tries a backup when one fails. No AI Gateway, because it keeps logs of chats |
-| Local node | Owner's PC: Ollama with the chosen 4B model, reachable only via Tunnel + Access service token |
+| Local node | Owner's PC: Ollama with the chosen 4B model, reachable only by our Worker through Workers VPC. It has no public address |
 
 ---
 
@@ -231,8 +231,8 @@ companion/                       (public, AGPL-3.0)
 
 ### Public-repo rules
 - No secrets anywhere; push protection and secret scanning on.
-- Nothing explicit in the repo; private mode is generic plumbing to `env.LOCAL_NODE_URL`.
-- Tunnel hostname stored as a secret.
+- Nothing explicit in the repo; private mode is generic plumbing to `env.LOCAL_NODE`.
+- The PC has no public hostname. The tunnel token is a secret.
 - Outside-contributor PRs need approval before workflows run; no `pull_request_target`.
 - Both people commit with GitHub noreply emails.
 
@@ -251,7 +251,7 @@ Issue → branch `<N>-short-name` → PR "Closes #N" → CI green → reviewed b
 | 2. Memory | Facts, summary, Vectorize, anti-poisoning, memory page | Callback and injection tests pass; facts editable in UI |
 | 3. Inner life | Mood, traits, stages, reflection, diary lines | Mood-shift and stage tests pass; no manipulation lines in 30 chats |
 | 4. Private beta | Login, Turnstile, caps, deletion, privacy notice, polished UI | 10 friends use it for a week; quotas hold |
-| 5. Private mode | Local node, tunnel + Access, all-local paths, guard categories | Owner-only check passes; zero private-mode text in cloud logs |
+| 5. Private mode | Local node, Workers VPC link, all-local paths, guard categories | Owner-only check passes; zero private-mode text in cloud logs |
 | 6. Polish | Tavily search, Kokoro voice, Hinglish, avatar | Each has its own test |
 
 Task breakdown per person: `WORK.md`.

@@ -30,7 +30,7 @@ Full design: `DESIGN.md`. Task list: `WORK.md`. Shared types: `packages/shared/t
 | Backend | Cloudflare Workers, Durable Objects (SQLite storage), D1, Vectorize, Workers AI |
 | Front end | Cloudflare Pages (static, framework kept light) |
 | Safe-mode models | Gemma 4 26B on Workers AI for every job. Groq is optional, for analysis, if the daily limit gets tight |
-| Private-mode model | Ollama on the owner's PC, reached through Cloudflare Tunnel + Access |
+| Private-mode model | Ollama on the owner's PC, reached through Workers VPC and Cloudflare Tunnel |
 | Tests | Vitest + `@cloudflare/vitest-pool-workers`, mock model |
 | Tooling | Wrangler, npm workspaces, GitHub Actions |
 
@@ -87,13 +87,13 @@ Key interfaces between the two owners:
 ## 5. Hard rules (never break these)
 
 ### Secrets — this repo is PUBLIC
-- **Never** write an API key, token, password, account secret, tunnel hostname or any URL with credentials into any file — not in code, config, tests, comments or docs.
+- **Never** write an API key, token, password, account secret, tunnel token or any URL with credentials into any file — not in code, config, tests, comments or docs.
 - Secrets live only in `.dev.vars` (gitignored), `wrangler secret`, or GitHub Actions secrets. Read them from `env`.
 - If a secret is ever committed: say so immediately in the PR. The key must be revoked; deleting the commit is not enough.
 
 ### Content
 - **Nothing explicit in the repo.** No explicit prompts, personas, examples, fixtures, test data or comments.
-- Private mode in public code is a generic `"private"` mode that sends requests to `env.LOCAL_NODE_URL`. Its persona and prompts are loaded on the owner's PC from `local-node/private/`.
+- Private mode in public code is a generic `"private"` mode that sends requests to `env.LOCAL_NODE`. Its persona and prompts are loaded on the owner's PC from `local-node/private/`.
 - Never create, read or edit anything inside `local-node/private/`.
 - The committed character file is `CHARACTER.sample.md` only.
 

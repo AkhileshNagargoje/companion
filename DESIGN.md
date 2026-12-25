@@ -37,7 +37,7 @@ Companion Durable Object (one per user)
    │
    ├─ SAFE path    → Workers AI → chat, summary, reflection
    │                 (Gemma 4)    and analysis every 3 turns; Groq optional
-   │                 Workers AI → embeddings (bge-small) · Llama Guard
+   │                 Workers AI → embeddings (EmbeddingGemma 2) · Llama Guard
    │                 Vectorize  → memories (namespace = userId)
    │
    └─ PRIVATE path → Cloudflare Tunnel + Access token → owner's PC
@@ -67,7 +67,7 @@ D1: users, 18+ confirmation, owner allow-list, invites, audit log
 | Chat reply | Workers AI | Local 4B |
 | Analysis (facts, emotion, importance) | Workers AI (Groq optional) | Local 4B, queued |
 | Summary + reflection | Workers AI | Local 4B |
-| Embeddings | Workers AI | Local `nomic-embed` |
+| Embeddings | Workers AI `embeddinggemma-2` (768-d, understands Hinglish) | Local `nomic-embed` |
 | Memory store | Vectorize | Local SQLite + vectors on owner's PC |
 | Local node offline | — | She is "busy"; **no** fallback to cloud |
 
@@ -198,7 +198,7 @@ A **voice bible** of 20 hand-written messages in her style. A few examples go in
 | Workers AI chat | 10k neurons/day, shared; roughly 500–1,000 messages (estimate) | Per-user cap; at the limit she is "sleepy" until tomorrow |
 | Groq analysis (optional, not set up) | 100 requests/day and 200k tokens/day per model | Batched every 3 turns |
 | Workers AI embeddings + Llama Guard | Same 10k neurons/day as chat | Usage logged |
-| Vectorize | ~5M stored dimensions (~13k memories at 384-d) | Importance ≥ 6 only |
+| Vectorize | ~5M stored dimensions (~6.5k memories at 768-d) | Importance ≥ 6 only |
 | Workers | 100k requests/day, ~10 ms CPU each | Heavy work in `waitUntil` / alarms |
 | Local node | ~1 user at a time | Owner only, so it is enough |
 

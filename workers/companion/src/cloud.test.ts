@@ -28,8 +28,8 @@ function setup(answers: Record<string, () => Response | Promise<Response>>, over
   };
   const list = Object.keys(answers).map((name) => model(name, over));
   const models: Record<ModelTask, CloudModel[]> = { chat: list, analysis: list, summary: list, reflection: list };
-  const ai = { run: vi.fn(async (_model: string, input: { text: string[] }): Promise<unknown> => ({ data: input.text.map(() => [1, 2]) })) };
-  const router = createRouter({ safe: createCloud({ models, ai, embedModel: "embed", fetch: send as unknown as typeof fetch }) });
+  const ai = { run: vi.fn(async (_model: string, input: { input: string[] }): Promise<unknown> => ({ data: input.input.map(() => ({ embedding: [1, 2] })) })) };
+  const router = createRouter({ safe: createCloud({ models, ai, fetch: send as unknown as typeof fetch }) });
   return { router, calls, ai, asked: () => calls.map((c) => c.body.model) };
 }
 const reason = async (run: () => Promise<unknown>) => {
@@ -140,7 +140,7 @@ describe("reading the answer", () => {
 test("refuses private text even if it is called directly", async () => {
   const { calls } = setup({ a: good("x") });
   const send = vi.fn();
-  const cloud = createCloud({ models: { chat: [model("a")], analysis: [], summary: [], reflection: [] }, ai: { run: vi.fn() }, embedModel: "e", fetch: send as unknown as typeof fetch });
+  const cloud = createCloud({ models: { chat: [model("a")], analysis: [], summary: [], reflection: [] }, ai: { run: vi.fn() }, fetch: send as unknown as typeof fetch });
   expect(await reason(async () => { for await (const _ of cloud.stream(request({ mode: "private" }))); })).toBe("error");
   expect(send).not.toHaveBeenCalled();
   expect(calls).toEqual([]);
@@ -156,9 +156,11 @@ test("the normal setup uses one Workers AI model for every job, without thinking
 test("embeds with Workers AI and rejects a wrong answer", async () => {
   const { router, ai } = setup({});
   expect(await router.embed("safe", ["a", "b"])).toEqual([[1, 2], [1, 2]]);
-  expect(ai.run).toHaveBeenCalledWith("embed", { text: ["a", "b"] });
-  ai.run.mockResolvedValueOnce({ data: [[1]] });
-  expect(await reason(() => router.embed("safe", ["a", "b"]))).toBe("error");
+  expect(ai.run).toHaveBeenCalledWith("@cf/google/embeddinggemma-2", { input: ["a", "b"] });
+  for (const data of [[{ embedding: [1] }], [{ embedding: [1] }, {}], [{ embedding: [1] }, { embedding: [] }], undefined]) {
+    ai.run.mockResolvedValueOnce({ data });
+    expect(await reason(() => router.embed("safe", ["a", "b"]))).toBe("error");
+  }
   ai.run.mockRejectedValueOnce(new Error("out of neurons"));
   expect(await reason(() => router.embed("safe", ["a"]))).toBe("error");
 });

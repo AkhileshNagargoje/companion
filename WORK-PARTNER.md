@@ -26,7 +26,7 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 | Per-user state | Durable Objects with SQLite storage, `alarm()` |
 | Global database | Cloudflare D1 |
 | Memory search | Cloudflare Vectorize (one namespace per user) |
-| Safe-mode embeddings | Workers AI `bge-small-en-v1.5` (384-d) |
+| Safe-mode embeddings | Workers AI `embeddinggemma-2` (768-d). Create the Vectorize index with 768 dimensions and the cosine metric |
 | Bot protection | Cloudflare Turnstile |
 | Front end hosting | Cloudflare Pages |
 | Front end build | Vite + TypeScript (keep the framework light; pick it in F-01) |

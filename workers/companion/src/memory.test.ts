@@ -1,6 +1,6 @@
 import type { AnalysisResult, ChatTurn, CompanionStore, FactKey, MemoryMatch, NewFact } from "@companion/shared";
 import { describe, expect, test } from "vitest";
-import { acceptFactValue, createMemoryLogic } from "./memory.ts";
+import { acceptFactValue, createMemoryLogic, MIN_SIMILARITY } from "./memory.ts";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");
 const { decide, recall } = createMemoryLogic({ now: () => NOW });
@@ -107,7 +107,7 @@ describe("recall", () => {
 
   test("the cut-off can be set for another embedding model", async () => {
     const store = { searchMemories: async () => [match("a", 0.6, 8, 1)] } as unknown as CompanionStore;
-    expect(await createMemoryLogic({ now: () => NOW, minSimilarity: 0.7 }).recall("q", store)).toEqual([]);
+    expect(await createMemoryLogic({ now: () => NOW, minSimilarity: MIN_SIMILARITY.safe }).recall("q", store)).toEqual([]);
   });
 
   test("does not leak the similarity score into the memory", async () => {

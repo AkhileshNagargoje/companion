@@ -27,8 +27,8 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 | Local embeddings | `nomic-embed-text` (Ollama) |
 | Local memory store | SQLite on your PC (private mode only) |
 | Exposing the PC | Cloudflare Tunnel (`cloudflared`) + Cloudflare Access service token |
-| Cloud model routing | Cloudflare AI Gateway |
-| Safe-mode chat, summary, reflection | Google Gemini API (AI Studio free tier) — Flash / Flash-Lite |
+| Cloud model routing | `router.ts` and `cloud.ts`, called directly |
+| Safe-mode chat, summary, reflection | Cloudflare Workers AI (model to be chosen) |
 | Safe-mode analysis | Groq API (free tier) |
 | Safety classifier | Llama Guard on Workers AI (custom categories) |
 | Prompt output validation | JSON schemas + a validator (e.g. Zod) |
@@ -76,11 +76,11 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 
 ## Routing and modes
 
-- [ ] **L-13 Router** (`router.ts`) — `generate(req)`: safe → Gemini via AI Gateway, analysis → Groq, private → local node; fallbacks; mode fixed per session; private never touches a cloud API.
+- [ ] **L-13 Router** (`router.ts`) — `generate(req)`: safe → Workers AI, analysis → Groq, private → local node; fallbacks; mode fixed per session; private never touches a cloud API.
   Needs: F-02. Both review.
 - [ ] **L-14 Private mode end to end** — every job (chat, analysis, summary, reflection, embeddings, memory store) local; owner-only allow-list; PC offline → she's "busy", no cloud fallback.
   Needs: L-04, L-05, L-13, P-08.
-  Done when: Gemini / Groq / AI Gateway logs contain zero private-mode text after a test session.
+  Done when: Workers AI and Groq usage shows zero private-mode text after a test session.
 - [ ] **L-15 Guard categories** — Llama Guard custom list: minors, real named people, non-consent, self-harm. Crisis reply wording.
   Done when: block and pass cases hand-tested. Partner wires it into `safety.ts` (P-09).
 

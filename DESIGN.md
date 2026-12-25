@@ -10,7 +10,7 @@ What we are building and how it works. Rules for agents: `AGENTS.md`. Tasks: `WO
 |---|---|
 | Users | Private beta, 10–20 friends |
 | Modes | **Safe mode** for everyone (romance, flirting, emotional depth, no explicit content). **Private mode** for the owner only, fully on the owner's PC |
-| Budget | ₹0 — Cloudflare free plan, Gemini/Groq free tiers, owner's laptop |
+| Budget | ₹0 — Cloudflare free plan, Groq free tier, owner's laptop |
 | Language | English first; Hinglish later as its own phase |
 | Team | Lead (LLM side) + Partner (app side), code written with AI agents, public GitHub repo |
 
@@ -35,8 +35,8 @@ Companion Durable Object (one per user)
    ├─ prompt.ts · router.ts · memory.ts · personality.ts · emotion.ts · safety.ts
    └─ alarm(): reflection 30 min after the session goes idle
    │
-   ├─ SAFE path    → AI Gateway → Gemini (chat, summary, reflection)
-   │                            → Groq   (analysis every 3 turns)
+   ├─ SAFE path    → Workers AI → chat, summary, reflection
+   │              → Groq       → analysis every 3 turns (backup: Workers AI)
    │                 Workers AI → embeddings (bge-small) · Llama Guard
    │                 Vectorize  → memories (namespace = userId)
    │
@@ -54,8 +54,8 @@ D1: users, 18+ confirmation, owner allow-list, invites, audit log
 | Companion DO | One per user. Holds her state, builds prompts, calls models, writes memories |
 | D1 | Global data: users, verification, allow-list, invites, audit log |
 | Vectorize | Long-term episodic memories, one namespace per user |
-| Workers AI | Safe-mode embeddings and Llama Guard checks |
-| AI Gateway | Single entry point for cloud LLMs: retries, fallback, logs |
+| Workers AI | Safe-mode chat, summary, reflection, embeddings and Llama Guard checks |
+| Router | Single entry point for all models: picks by mode, tries a backup when one fails. No AI Gateway, because it keeps logs of chats |
 | Local node | Owner's PC: Ollama with the chosen 4B model, reachable only via Tunnel + Access service token |
 
 ---
@@ -64,9 +64,9 @@ D1: users, 18+ confirmation, owner allow-list, invites, audit log
 
 | Step | Safe mode | Private mode |
 |---|---|---|
-| Chat reply | Gemini | Local 4B |
-| Analysis (facts, emotion, importance) | Groq | Local 4B, queued |
-| Summary + reflection | Gemini Flash-Lite | Local 4B |
+| Chat reply | Workers AI | Local 4B |
+| Analysis (facts, emotion, importance) | Groq, backup Workers AI | Local 4B, queued |
+| Summary + reflection | Workers AI | Local 4B |
 | Embeddings | Workers AI | Local `nomic-embed` |
 | Memory store | Vectorize | Local SQLite + vectors on owner's PC |
 | Local node offline | — | She is "busy"; **no** fallback to cloud |
@@ -160,7 +160,7 @@ A stage advances only when trust and affection pass thresholds **and** a minimum
 4. The diary line is saved as a high-importance memory ("I was thinking about what you said yesterday…").
 
 ### 6.4 Voice consistency
-A **voice bible** of 20 hand-written messages in her style. A few examples go into every prompt, on both models, so she sounds like the same person on Gemini and on the local 4B.
+A **voice bible** of 20 hand-written messages in her style. A few examples go into every prompt, on both models, so she sounds like the same person on the cloud model and on the local 4B.
 
 ---
 
@@ -187,7 +187,7 @@ A **voice bible** of 20 hand-written messages in her style. A few examples go in
 | Honesty | She says she is an AI if sincerely asked |
 | No manipulation | No guilt-trips, no jealousy, no unprompted messages unless opted in; she encourages real relationships |
 | Quota abuse | 40 messages/user/day, 300-token replies, persona declines off-topic tasks |
-| Privacy | "Delete all my data" wipes DO, D1 rows and vectors; beta users told that Gemini's free tier uses their chats |
+| Privacy | "Delete all my data" wipes DO, D1 rows and vectors; beta users told which services process their chats (Cloudflare, Groq) |
 
 ---
 
@@ -195,14 +195,16 @@ A **voice bible** of 20 hand-written messages in her style. A few examples go in
 
 | Resource | Free limit (approx.) | Rule |
 |---|---|---|
-| Gemini chat | ~1,000–1,500 requests/day, shared | Per-user cap; at the limit she is "sleepy" until tomorrow |
-| Groq analysis | ~200k tokens/day | Batched every 3 turns |
-| Workers AI | 10k neurons/day | Embeddings + Llama Guard only; usage logged |
+| Workers AI chat | 10k neurons/day, shared; roughly 500–1,000 messages (estimate) | Per-user cap; at the limit she is "sleepy" until tomorrow |
+| Groq analysis | 100 requests/day and 200k tokens/day per model | Batched every 3 turns |
+| Workers AI embeddings + Llama Guard | Same 10k neurons/day as chat | Usage logged |
 | Vectorize | ~5M stored dimensions (~13k memories at 384-d) | Importance ≥ 6 only |
 | Workers | 100k requests/day, ~10 ms CPU each | Heavy work in `waitUntil` / alarms |
 | Local node | ~1 user at a time | Owner only, so it is enough |
 
-Free-tier limits change often — check provider pages before relying on them. All cloud models go through AI Gateway so a provider can be swapped by config.
+Free-tier limits change often — check provider pages before relying on them. Every service uses the same OpenAI-style format (`cloud.ts`), so a provider can be swapped by config.
+
+**Why not Gemini (25 December 2026):** on its free tier Google may use chats to improve its products and human reviewers may read them, and its terms say not to submit personal information. Workers AI does not train on or keep chats.
 
 ---
 
@@ -245,7 +247,7 @@ Issue → branch `<N>-short-name` → PR "Closes #N" → CI green → reviewed b
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 0. Foundation | Repo, contract, CI, character + voice bible, 30 test chats | CI green on empty build; 3 friends say her lines sound like one person |
-| 1. Talking skeleton | Gateway, DO, Gemini via AI Gateway, last 10 turns, basic chat page | She stays in character for 20 turns on staging |
+| 1. Talking skeleton | Gateway, DO, Workers AI, last 10 turns, basic chat page | She stays in character for 20 turns on staging |
 | 2. Memory | Facts, summary, Vectorize, anti-poisoning, memory page | Callback and injection tests pass; facts editable in UI |
 | 3. Inner life | Mood, traits, stages, reflection, diary lines | Mood-shift and stage tests pass; no manipulation lines in 30 chats |
 | 4. Private beta | Login, Turnstile, caps, deletion, privacy notice, polished UI | 10 friends use it for a week; quotas hold |
@@ -260,9 +262,9 @@ Task breakdown per person: `WORK.md`.
 
 | Risk | Mitigation |
 |---|---|
-| Free tiers change or disappear | AI Gateway makes provider swaps a config change; mock model keeps CI independent |
+| Free tiers change or disappear | One request format makes provider swaps a config change; mock model keeps CI independent |
 | 4B model limits depth in private mode | Voice bible + memory layer; upgrade with better hardware later |
-| Gemini free tier trains on chats | Told plainly to beta users |
+| Cloud services see safe-mode chats | Only services that do not train on them; beta users are told plainly |
 | Private mode scope | Private mode stays owner-only |
 | AI-written code bugs | Every PR reviewed by the other person; safety code by both |
 | Local node on a 4 GB GPU | Owner-only load; 4B Q4 + 8k context fits fully on GPU |

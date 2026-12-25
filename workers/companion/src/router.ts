@@ -3,9 +3,8 @@ import type { GuardVerdict, Mode, ModelRequest, Router } from "@companion/shared
 
 /** One place that runs models: the owner's PC, or a cloud service. */
 export interface Provider {
-  /** For logs. */
-  readonly model: string;
-  stream(req: ModelRequest): AsyncIterable<string>;
+  /** Each part says which model wrote it, because a backup may have taken over. */
+  stream(req: ModelRequest): AsyncIterable<{ text: string; model: string }>;
   embed(texts: string[]): Promise<number[][]>;
   /** Not every provider has one yet. Without it, `classify` fails instead of allowing the text. */
   classify?(text: string): Promise<GuardVerdict>;
@@ -32,14 +31,17 @@ export function createRouter(providers: Providers): Router {
 
   return {
     async *generate(req) {
-      yield* choose(req.mode).stream(req);
+      for await (const { text } of choose(req.mode).stream(req)) yield text;
     },
 
     async complete(req) {
       const provider = choose(req.mode);
-      let text = "";
-      for await (const part of provider.stream(req)) text += part;
-      return { text: text.trim(), model: provider.model };
+      const answer = { text: "", model: "" };
+      for await (const { text, model } of provider.stream(req)) {
+        answer.text += text;
+        answer.model = model;
+      }
+      return { ...answer, text: answer.text.trim() };
     },
 
     async embed(mode, texts) {

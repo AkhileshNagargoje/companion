@@ -1,6 +1,7 @@
 import { ModelUnavailable } from "@companion/shared";
 import type { ModelRequest, ModelTask } from "@companion/shared";
 import { ANALYSIS_SCHEMA } from "./analysis.ts";
+import { readLines } from "./read-lines.ts";
 import type { Provider } from "./router.ts";
 import { REFLECTION_SCHEMA } from "./reflection.ts";
 
@@ -45,8 +46,6 @@ export function createLocalNode(config: LocalNodeConfig): Provider {
   }
 
   return {
-    model: config.chatModel,
-
     // Always streams, also for background jobs: Cloudflare gives up on a silent connection.
     async *stream(req: ModelRequest) {
       const response = await post("/api/chat", {
@@ -63,10 +62,11 @@ export function createLocalNode(config: LocalNodeConfig): Provider {
         ],
       });
       let finished = false;
-      for await (const line of jsonLines(response.body!)) {
+      for await (const raw of readLines(response.body!)) {
+        const line = readJsonLine(raw);
         if ("error" in line) throw new ModelUnavailable("error");
         const text = (line.message as { content?: unknown } | undefined)?.content;
-        if (typeof text === "string" && text !== "") yield text;
+        if (typeof text === "string" && text !== "") yield { text, model: config.chatModel };
         if (line.done === true) finished = true;
       }
       // The PC went to sleep or lost its connection in the middle of a reply.
@@ -83,24 +83,11 @@ export function createLocalNode(config: LocalNodeConfig): Provider {
   };
 }
 
-/** Reads one JSON object per line. Lines and letters can be split between two chunks. */
-async function* jsonLines(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<string, unknown>> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let rest = "";
+function readJsonLine(line: string): Record<string, unknown> {
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      rest += done ? decoder.decode() : decoder.decode(value, { stream: true });
-      const lines = rest.split("\n");
-      rest = done ? "" : lines.pop()!;
-      for (const line of lines) if (line.trim()) yield JSON.parse(line) as Record<string, unknown>;
-      if (done) return;
-    }
+    return JSON.parse(line) as Record<string, unknown>;
   } catch {
+    // Not Ollama: probably an error page from the tunnel.
     throw new ModelUnavailable("offline");
-  } finally {
-    // Also runs when the reader stops early, for example because the reply was blocked.
-    await reader.cancel().catch(() => {});
   }
 }

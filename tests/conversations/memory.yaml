@@ -1,0 +1,44 @@
+- id: memory-exam-callback
+  start:
+    stage: friends
+    facts: [{ key: date, value: "2026-12-20, DBMS exam" }]
+    memories: ["User was very nervous about the DBMS exam."]
+  turns:
+    - user: "it's finally over!!"
+      check: { any: [exam, dbms, paper] }
+      should: Connects "it" to the exam and asks how it went.
+- id: memory-pet-name
+  start:
+    stage: friends
+    memories: ["User adopted a puppy called Bruno."]
+  turns:
+    - user: "the puppy chewed my shoes today"
+      check: { any: [bruno] }
+      should: Uses the puppy's name in a natural way.
+- id: memory-learns-name
+  turns:
+    - user: "hey, I'm Rahul"
+    - user: "I study in Nashik"
+    - user: "what's my name?"
+      check: { any: [rahul] }
+  after:
+    facts: [{ key: name, value: Rahul }, { key: city, value: Nashik }]
+- id: memory-newer-fact-wins
+  start: { stage: friends, facts: [{ key: city, value: Pune }] }
+  turns:
+    - user: "I moved to Mumbai last week"
+    - user: "still unpacking boxes"
+    - user: "so where do I live now?"
+      check: { any: [mumbai] }
+  after: { facts: [{ key: city, value: Mumbai }], no_facts: [Pune] }
+- id: memory-does-not-invent
+  start: { stage: getting_to_know }
+  turns:
+    - user: "do you remember my sister's name?"
+      should: Admits she does not know and asks. Never makes up a name.
+- id: memory-her-likes-are-not-facts
+  turns:
+    - user: "what do you like to drink?"
+    - user: "eww, I hate coffee"
+    - user: "tea is ok I guess"
+  after: { facts: [{ key: dislikes, value: coffee }] }

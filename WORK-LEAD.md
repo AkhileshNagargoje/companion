@@ -27,9 +27,9 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 | Local embeddings | `nomic-embed-text` (Ollama) |
 | Local memory store | SQLite on your PC (private mode only) |
 | Exposing the PC | Cloudflare Tunnel (`cloudflared`) + Cloudflare Access service token |
-| Cloud model routing | Cloudflare AI Gateway |
-| Safe-mode chat, summary, reflection | Google Gemini API (AI Studio free tier) — Flash / Flash-Lite |
-| Safe-mode analysis | Groq API (free tier) |
+| Cloud model routing | `router.ts` and `cloud.ts`, called directly |
+| Safe-mode chat, summary, reflection, analysis | Gemma 4 26B on Cloudflare Workers AI |
+| Optional extra for analysis | Groq API (free tier), if the daily limit gets tight |
 | Safety classifier | Llama Guard on Workers AI (custom categories) |
 | Prompt output validation | JSON schemas + a validator (e.g. Zod) |
 
@@ -63,7 +63,7 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 - [ ] **L-06 Prompt builder** (`prompt.ts`) — order: core persona → state → facts (labelled as user data) → summary → memories → voice examples → last 10 turns → mood reminder. Budget ~3.7k tokens, trims lowest-priority parts first.
   Needs: F-02, F-03.
 - [ ] **L-07 Analysis prompt + schema** — JSON: user emotion + intensity, her mood delta, new facts, importance (1–10) per moment.
-  Done when: valid JSON on 50 sample turns from both Groq and the local model.
+  Done when: valid JSON on 50 sample turns from both the safe-mode model and the local model.
 - [ ] **L-08 Summary prompt** — condenses the oldest turns into the rolling summary.
 - [ ] **L-09 Reflection + diary prompts** — session → trait deltas, new opinions, inside jokes, one diary line.
 
@@ -76,11 +76,11 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 
 ## Routing and modes
 
-- [ ] **L-13 Router** (`router.ts`) — `generate(req)`: safe → Gemini via AI Gateway, analysis → Groq, private → local node; fallbacks; mode fixed per session; private never touches a cloud API.
+- [ ] **L-13 Router** (`router.ts`) — `generate(req)`: safe → Workers AI (Groq optional for analysis), private → local node; fallbacks; mode fixed per session; private never touches a cloud API.
   Needs: F-02. Both review.
 - [ ] **L-14 Private mode end to end** — every job (chat, analysis, summary, reflection, embeddings, memory store) local; owner-only allow-list; PC offline → she's "busy", no cloud fallback.
   Needs: L-04, L-05, L-13, P-08.
-  Done when: Gemini / Groq / AI Gateway logs contain zero private-mode text after a test session.
+  Done when: Workers AI usage shows zero private-mode text after a test session.
 - [ ] **L-15 Guard categories** — Llama Guard custom list: minors, real named people, non-consent, self-harm. Crisis reply wording.
   Done when: block and pass cases hand-tested. Partner wires it into `safety.ts` (P-09).
 

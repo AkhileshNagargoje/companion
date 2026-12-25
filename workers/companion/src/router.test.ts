@@ -9,9 +9,9 @@ import type { Provider } from "./router.ts";
 const request = (over: Partial<ModelRequest> = {}): ModelRequest => ({
   mode: "private", task: "chat", system: "be kind", messages: [{ role: "user", text: "hi" }, { role: "her", text: "hey" }, { role: "user", text: "secret plan" }], maxTokens: 50, ...over,
 });
-const collect = async (parts: AsyncIterable<string>) => {
+const collect = async (parts: AsyncIterable<string | { text: string }>) => {
   const all: string[] = [];
-  for await (const part of parts) all.push(part);
+  for await (const part of parts) all.push(typeof part === "string" ? part : part.text);
   return all;
 };
 const reason = async (run: () => Promise<unknown>) => {
@@ -25,8 +25,7 @@ describe("router", () => {
     const calls: string[] = [];
     const check = (what: string) => { calls.push(what); if (fails) throw new ModelUnavailable("offline"); };
     const provider: Provider = {
-      model: name,
-      async *stream() { check("stream"); yield `${name} `; yield "says hi "; },
+      async *stream() { check("stream"); yield { text: `${name} `, model: name }; yield { text: "says hi ", model: name }; },
       async embed(texts) { check("embed"); return texts.map(() => [1]); },
       async classify() { check("classify"); return { allowed: true, categories: [] }; },
     };

@@ -1,5 +1,5 @@
 import { LIMITS, MULTI_FACT_KEYS, SINGLE_FACT_KEYS } from "@companion/shared";
-import type { ChatTurn, FactKey, MemoryLogic, MemoryMatch, NewFact, NewMemory } from "@companion/shared";
+import type { ChatTurn, FactKey, MemoryLogic, MemoryMatch, Mode, NewFact, NewMemory } from "@companion/shared";
 
 const MIN_FACT_CONFIDENCE = 0.6;
 const MAX_FACT_CHARS = 120;
@@ -9,10 +9,14 @@ const MAX_MOMENTS_PER_ANALYSIS = 2;
 
 /**
  * Matches weaker than this are treated as unrelated. The right value depends on the embedding
- * model, so measure it again for each one. This is for `nomic-embed-text` in private mode,
- * where unrelated small talk scores up to 0.45.
+ * model, so measure it again for each one, and always pass the one for the current mode.
  */
-const NOMIC_MIN_SIMILARITY = 0.45;
+export const MIN_SIMILARITY: Record<Mode, number> = {
+  /** `nomic-embed-text`. Unrelated small talk scores up to 0.45. */
+  private: 0.45,
+  /** `embeddinggemma-2`. All its scores are high: small talk reaches 0.74, and right answers start at 0.67. */
+  safe: 0.72,
+};
 /** A memory loses half of its recency bonus in this many days, but old memories never vanish. */
 const RECENCY_HALF_LIFE_DAYS = 60;
 const OLDEST_RECENCY = 0.5;
@@ -70,7 +74,7 @@ function userSaid(value: string, spoken: ReadonlySet<string>, offLimits: Readonl
   return (meaningful.length > 0 ? meaningful : all).some((w) => spoken.has(w));
 }
 
-export function createMemoryLogic({ now = Date.now, minSimilarity = NOMIC_MIN_SIMILARITY }: { now?: () => number; minSimilarity?: number } = {}): MemoryLogic {
+export function createMemoryLogic({ now = Date.now, minSimilarity = MIN_SIMILARITY.private }: { now?: () => number; minSimilarity?: number } = {}): MemoryLogic {
   return {
     decide(turns, analysis) {
       // Off limits: what she said about herself ("I love filter coffee"), and messages holding a

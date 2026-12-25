@@ -23,6 +23,12 @@ export interface CloudModel {
 /** Her normal-mode model. Chosen on 25 December 2026 because it sounded most like her. */
 const SAFE_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
+/**
+ * Turns text into 768 numbers for memory search. Chosen because it finds memories from Hinglish
+ * messages too. Another model needs a new Vectorize index and a new `MIN_SIMILARITY`.
+ */
+const EMBED_MODEL = "@cf/google/embeddinggemma-2";
+
 /** The normal setup: one Workers AI model for every job. Both values come from Worker secrets. */
 export function workersAiModels(accountId: string, apiKey: string): Record<ModelTask, CloudModel[]> {
   const models: CloudModel[] = [
@@ -35,8 +41,7 @@ export interface CloudConfig {
   /** In order of preference. The next one is tried when a model is out of quota or down. */
   models: Record<ModelTask, CloudModel[]>;
   /** Workers AI, for embeddings. */
-  ai: { run(model: string, input: { text: string[] }): Promise<unknown> };
-  embedModel: string;
+  ai: { run(model: string, input: { input: string[] }): Promise<unknown> };
   fetch?: typeof fetch;
 }
 
@@ -111,10 +116,13 @@ export function createCloud(config: CloudConfig): Provider {
     },
 
     async embed(texts) {
-      const result = await config.ai.run(config.embedModel, { text: texts }).catch(() => null);
-      const vectors = (result as { data?: number[][] } | null)?.data;
-      if (!Array.isArray(vectors) || vectors.length !== texts.length) throw new ModelUnavailable("error");
-      return vectors;
+      const result = await config.ai.run(EMBED_MODEL, { input: texts }).catch(() => null);
+      const data = (result as { data?: { embedding?: number[] }[] } | null)?.data;
+      if (!Array.isArray(data) || data.length !== texts.length) throw new ModelUnavailable("error");
+      return data.map(({ embedding }) => {
+        if (!Array.isArray(embedding) || embedding.length === 0) throw new ModelUnavailable("error");
+        return embedding;
+      });
     },
   };
 }

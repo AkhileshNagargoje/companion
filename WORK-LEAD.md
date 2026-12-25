@@ -62,7 +62,7 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 
 - [ ] **L-06 Prompt builder** (`prompt.ts`) — order: core persona → state → facts (labelled as user data) → summary → memories → voice examples → last 10 turns → mood reminder. Budget ~3.7k tokens, trims lowest-priority parts first.
   Needs: F-02, F-03.
-- [ ] **L-07 Analysis prompt + schema** — JSON: user emotion + intensity, her mood delta, new facts, importance (1–10) per moment.
+- [x] **L-07 Analysis prompt + schema** — JSON: user emotion + intensity, her mood delta, new facts, importance (1–10) per moment.
   Done when: valid JSON on 50 sample turns from both the safe-mode model and the local model.
 - [ ] **L-08 Summary prompt** — condenses the oldest turns into the rolling summary.
 - [ ] **L-09 Reflection + diary prompts** — session → trait deltas, new opinions, inside jokes, one diary line.

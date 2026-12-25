@@ -59,6 +59,31 @@ createLocalNode({ url: "http://localhost:11434", chatModel, embedModel, fetch: (
 - **With the link or the PC off,** calls fail in about a second with `ModelUnavailable("offline")`.
 - **The tunnel token is a secret.** Anyone who has it can pose as this PC and receive private chats.
 
+## Private store
+Everything from private mode (chats, facts, memories, her mood) is kept in one SQLite file on this PC, by default `.companion/private.db` in your user folder. The file is not encrypted, so anyone who can open your Windows account can read it. It needs Node 24 or newer.
+
+1. Add two lines to `.dev.vars` (not in git). Make the key with `node -p "crypto.randomUUID() + crypto.randomUUID()"`:
+   ```
+   LOCAL_STORE_KEY=<at least 32 characters>
+   LOCAL_STORE_OWNER=<your user id in the app>
+   ```
+2. Start it (Ctrl+C stops it):
+   ```powershell
+   node --env-file=.dev.vars local-node/store.ts
+   ```
+3. It listens on port 11435, on this PC only. It needs its own VPC service on the same tunnel, bound as `LOCAL_STORE`:
+   ```powershell
+   npx wrangler vpc service create companion-store --type http --tunnel-id <TUNNEL_ID> --ipv4 127.0.0.1 --http-port 11435
+   ```
+
+In the Worker, with the same key as a secret:
+```ts
+createPrivateStore({ url: "http://localhost:11435", userId, key: env.LOCAL_STORE_KEY, router, fetch: (url, init) => env.LOCAL_STORE.fetch(url, init) })
+```
+
+- **Only the owner gets in.** The store checks the key and the user id itself, even if the gateway makes a mistake.
+- **With the store off,** every call fails with `ModelUnavailable("offline")`, the same as the model.
+
 ## When calling it from code
 Always send `"think": false`. The model otherwise writes hidden reasoning before each reply, which makes it slow.
 

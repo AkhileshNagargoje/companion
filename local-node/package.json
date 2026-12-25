@@ -1,0 +1,17 @@
+{
+  "name": "@companion/local-node",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@companion/shared": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1"
+  }
+}

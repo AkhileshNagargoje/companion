@@ -7,11 +7,12 @@ import { REFLECTION_SCHEMA } from "./reflection.ts";
 
 /** Ollama on the owner's PC. */
 export interface LocalNodeConfig {
+  /** `http://localhost:11434`. Through a Workers VPC binding only the path matters. */
   url: string;
   chatModel: string;
   embedModel: string;
-  /** Extra headers, such as the Cloudflare Access service token. Comes from Worker secrets. */
   headers?: Record<string, string>;
+  /** In the Worker: `(url, init) => env.LOCAL_NODE.fetch(url, init)`, the Workers VPC binding. */
   fetch?: typeof fetch;
 }
 
@@ -32,17 +33,19 @@ export function createLocalNode(config: LocalNodeConfig): Provider {
         method: "POST",
         headers: { "content-type": "application/json", ...config.headers },
         body: JSON.stringify(body),
-        // A login page instead of an answer means the Access token is wrong.
+        // Ollama never redirects, so a redirect is not an answer.
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
-      // The original error is dropped on purpose: it could hold the tunnel address.
+      // The original error is dropped on purpose: it could hold an address.
       throw new ModelUnavailable("offline");
     }
     if (response.ok && response.body) return response;
-    await response.body?.cancel();
-    throw new ModelUnavailable(OFFLINE_STATUS.has(response.status) ? "offline" : "error");
+    // Workers VPC reports an unreachable PC as a 500 such as "ProxyError: destination_not_found".
+    const unreachable = response.status === 500 && (await response.text().catch(() => "")).startsWith("ProxyError:");
+    if (!response.bodyUsed) await response.body?.cancel();
+    throw new ModelUnavailable(unreachable || OFFLINE_STATUS.has(response.status) ? "offline" : "error");
   }
 
   return {

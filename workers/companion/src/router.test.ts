@@ -110,8 +110,10 @@ describe("local node", () => {
   test.each([
     ["the PC is off", () => Promise.reject(new Error("connect http://pc.test")), "offline"],
     ["the tunnel is down", () => new Response("", { status: 530 }), "offline"],
+    ["Workers VPC cannot reach the PC", () => new Response("ProxyError: destination_not_found", { status: 500 }), "offline"],
+    ["Ollama itself fails", () => new Response('{"error":"out of memory"}', { status: 500 }), "error"],
     ["the model is missing", () => new Response("{}", { status: 404 }), "error"],
-    ["the token is wrong", () => new Response("", { status: 302 }), "error"],
+    ["something redirects", () => new Response("", { status: 302 }), "error"],
     ["the model fails midway", () => streamOf(line("he"), '{"error":"out of memory"}\n'), "error"],
     ["the connection drops midway", () => streamOf(line("he")), "offline"],
     ["the answer is not JSON", () => streamOf("<html>\n"), "offline"],

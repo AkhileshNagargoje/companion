@@ -48,38 +48,39 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 
 ## Models and local node
 
-- [ ] **L-01 Ollama setup** — flash attention on, `q8_0` KV cache, 8k context. Document in `local-node/README.md`.
+- [x] **L-01 Ollama setup** — flash attention on, `q8_0` KV cache, 8k context. Document in `local-node/README.md`.
   Done when: `ollama ps` shows 100% GPU with 8k context.
-- [ ] **L-02 Model bake-off** — compare two local 4B candidates: tokens/sec, stays in character, remembers a callback, natural emotion. Same persona, same 30-message script.
+- [x] **L-02 Model bake-off** — compare two local 4B candidates: tokens/sec, stays in character, remembers a callback, natural emotion. Same persona, same 30-message script.
   Done when: one model picked, results in `local-node/MODELS.md`.
-- [ ] **L-03 Modelfile** — temperature, top_p, context, stop tokens for the chosen model.
+- [x] **L-03 Modelfile** — temperature, top_p, context, stop tokens for the chosen model.
   Needs: L-02.
 - [x] **L-04 PC link** — Cloudflare Tunnel from your PC plus a Workers VPC service, so only our own Workers can call it. No public address.
   Done when: Worker reaches Ollama; the PC has no public hostname; link off → "offline".
-- [ ] **L-05 Local embeddings** — `nomic-embed` in Ollama for private mode.
+- [x] **L-05 Local embeddings** — `nomic-embed` in Ollama for private mode.
 
 ## Prompts
 
-- [ ] **L-06 Prompt builder** (`prompt.ts`) — order: core persona → state → facts (labelled as user data) → summary → memories → voice examples → last 10 turns → mood reminder. Budget ~3.7k tokens, trims lowest-priority parts first.
+- [x] **L-06 Prompt builder** (`prompt.ts`) — order: core persona → state → facts (labelled as user data) → summary → memories → voice examples → last 10 turns → mood reminder. Budget ~3.7k tokens, trims lowest-priority parts first.
   Needs: F-02, F-03.
 - [x] **L-07 Analysis prompt + schema** — JSON: user emotion + intensity, her mood delta, new facts, importance (1–10) per moment.
   Done when: valid JSON on 50 sample turns from both the safe-mode model and the local model.
-- [ ] **L-08 Summary prompt** — condenses the oldest turns into the rolling summary.
-- [ ] **L-09 Reflection + diary prompts** — session → trait deltas, new opinions, inside jokes, one diary line.
+- [x] **L-08 Summary prompt** — condenses the oldest turns into the rolling summary.
+- [x] **L-09 Reflection + diary prompts** — session → trait deltas, new opinions, inside jokes, one diary line.
 
 ## Her mind
 
-- [ ] **L-10 Memory logic** (`memory.ts`) — fact allow-list, reject instruction-like facts, confidence + newer-wins, importance ≥ 6 to save, rank by similarity × importance × recency.
+- [x] **L-10 Memory logic** (`memory.ts`) — fact allow-list, reject instruction-like facts, confidence + newer-wins, importance ≥ 6 to save, rank by similarity × importance × recency.
   Needs: F-02. Uses partner's `storage.ts` (P-05) and `vectors.ts` (P-06).
-- [ ] **L-11 Personality** (`personality.ts`) — traits, ±0.03 clamp per session, core bounds, stages with thresholds + minimum days.
-- [ ] **L-12 Emotion** (`emotion.ts`) — valence/arousal → named mood, update from analysis, decay to baseline.
+- [x] **L-11 Personality** (`personality.ts`) — traits, ±0.03 clamp per session, core bounds, stages with thresholds + minimum days.
+- [x] **L-12 Emotion** (`emotion.ts`) — valence/arousal → named mood, update from analysis, decay to baseline.
 
 ## Routing and modes
 
-- [ ] **L-13 Router** (`router.ts`) — `generate(req)`: safe → Workers AI (Groq optional for analysis), private → local node; fallbacks; mode fixed per session; private never touches a cloud API.
+- [x] **L-13 Router** (`router.ts`) — `generate(req)`: safe → Workers AI (Groq optional for analysis), private → local node; fallbacks; mode fixed per session; private never touches a cloud API.
   Needs: F-02. Both review.
 - [ ] **L-14 Private mode end to end** — every job (chat, analysis, summary, reflection, embeddings, memory store) local; owner-only allow-list; PC offline → she's "busy", no cloud fallback.
-  Needs: L-04, L-05, L-13, P-08.
+  Done so far: every job and the local store (`local-node/store.ts`) work on the PC. Left: the allow-list (P-08) and a test through the deployed Worker.
+  Needs: L-04, L-05, L-13, P-05, P-07, P-08.
   Done when: Workers AI usage shows zero private-mode text after a test session.
 - [ ] **L-15 Guard categories** — Llama Guard custom list: minors, real named people, non-consent, self-harm. Crisis reply wording.
   Done when: block and pass cases hand-tested. Partner wires it into `safety.ts` (P-09).

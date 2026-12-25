@@ -1,52 +1,25 @@
 import { ModelUnavailable } from "@companion/shared";
 import type { ModelRequest, ModelTask } from "@companion/shared";
 import { ANALYSIS_SCHEMA } from "./analysis.ts";
+import { createPcPost } from "./pc.ts";
+import type { PcConfig } from "./pc.ts";
 import { readLines } from "./read-lines.ts";
 import type { Provider } from "./router.ts";
 import { REFLECTION_SCHEMA } from "./reflection.ts";
 
 /** Ollama on the owner's PC. */
-export interface LocalNodeConfig {
-  /** `http://localhost:11434`. Through a Workers VPC binding only the path matters. */
-  url: string;
+export interface LocalNodeConfig extends PcConfig {
   chatModel: string;
   embedModel: string;
-  headers?: Record<string, string>;
-  /** In the Worker: `(url, init) => env.LOCAL_NODE.fetch(url, init)`, the Workers VPC binding. */
-  fetch?: typeof fetch;
 }
 
 /** Covers loading the model from disk (about 30 s) plus a full reply. */
 const TIMEOUT_MS = 120_000;
-/** Cloudflare's own errors for a tunnel whose PC is off. */
-const OFFLINE_STATUS = new Set([502, 503, 504, 521, 522, 523, 524, 530]);
 
 const FORMATS: Partial<Record<ModelTask, object>> = { analysis: ANALYSIS_SCHEMA, reflection: REFLECTION_SCHEMA };
 
 export function createLocalNode(config: LocalNodeConfig): Provider {
-  const send = config.fetch ?? fetch;
-
-  async function post(path: string, body: object): Promise<Response> {
-    let response: Response;
-    try {
-      response = await send(new URL(path, config.url).toString(), {
-        method: "POST",
-        headers: { "content-type": "application/json", ...config.headers },
-        body: JSON.stringify(body),
-        // Ollama never redirects, so a redirect is not an answer.
-        redirect: "manual",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch {
-      // The original error is dropped on purpose: it could hold an address.
-      throw new ModelUnavailable("offline");
-    }
-    if (response.ok && response.body) return response;
-    // Workers VPC reports an unreachable PC as a 500 such as "ProxyError: destination_not_found".
-    const unreachable = response.status === 500 && (await response.text().catch(() => "")).startsWith("ProxyError:");
-    if (!response.bodyUsed) await response.body?.cancel();
-    throw new ModelUnavailable(unreachable || OFFLINE_STATUS.has(response.status) ? "offline" : "error");
-  }
+  const post = createPcPost(config, TIMEOUT_MS);
 
   return {
     // Always streams, also for background jobs: Cloudflare gives up on a silent connection.

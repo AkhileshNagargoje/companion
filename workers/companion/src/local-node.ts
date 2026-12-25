@@ -74,7 +74,8 @@ export function createLocalNode(config: LocalNodeConfig): Provider {
     },
 
     async embed(texts) {
-      const response = await post("/api/embed", { model: config.embedModel, input: texts, truncate: true });
+      // Runs on the processor (about 35 ms). The chat model needs the whole 4 GB GPU.
+      const response = await post("/api/embed", { model: config.embedModel, input: texts, truncate: true, keep_alive: "15m", options: { num_gpu: 0 } });
       const { embeddings } = await response.json<{ embeddings?: number[][] }>().catch(() => ({ embeddings: undefined }));
       if (!Array.isArray(embeddings) || embeddings.length !== texts.length) throw new ModelUnavailable("error");
       return embeddings;

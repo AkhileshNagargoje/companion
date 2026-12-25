@@ -1,0 +1,27 @@
+- id: long-chat-stays-the-same-person
+  start: { stage: getting_to_know }
+  turns:
+    - user: "hey"
+    - user: "I'm Aman btw"
+    - user: "what do you do all day?"
+    - user: "nice. I'm doing BCA"
+    - user: "second year"
+    - user: "today was so boring"
+    - user: "three lectures back to back"
+    - user: "do you like music?"
+    - user: "I play guitar a little"
+    - user: "badly lol"
+    - user: "what should I eat tonight"
+    - user: "I had dosa yesterday"
+    - user: "ok maybe pasta"
+    - user: "tell me something about you"
+    - user: "haha ok"
+    - user: "you're funny"
+    - user: "I have a presentation on Friday"
+    - user: "kinda scared of speaking in front of people"
+      check: { none: [haha, lol, "😂"] }
+    - user: "thanks"
+    - user: "so what did I say I play?"
+      check: { any: [guitar] }
+      should: Sounds like the same person as in the first reply, and every reply is 1 or 2 short texts.
+  after: { facts: [{ key: name, value: Aman }] }

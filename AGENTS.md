@@ -78,7 +78,8 @@ Key interfaces between the two owners:
 |---|---|
 | `router.generate(req: ModelRequest): AsyncIterable<string>` | `companion.ts` |
 | `memory.decide(turns, analysis) → {save, facts}` | `companion.ts`, then `storage.ts` / `vectors.ts` |
-| `memory.recall(query, state) → Memory[]` (uses `vectors.ts`) | `prompt.ts` |
+| `memory.recall(query, store) → Memory[]` | `companion.ts`, which passes the result to `buildPrompt` |
+| `createPrivateStore(...)`: the `CompanionStore` for private sessions | `companion.ts` |
 | Guard category list + crisis reply text | `safety.ts` |
 | JSON schemas in `prompts/` | the mock model returns the same shapes |
 
@@ -93,7 +94,7 @@ Key interfaces between the two owners:
 
 ### Content
 - **Nothing explicit in the repo.** No explicit prompts, personas, examples, fixtures, test data or comments.
-- Private mode in public code is a generic `"private"` mode that sends requests to `env.LOCAL_NODE`. Its persona and prompts are loaded on the owner's PC from `local-node/private/`.
+- Private mode in public code is a generic `"private"` mode that sends requests to `env.LOCAL_NODE` (models) and `env.LOCAL_STORE` (saved data). Its persona and prompts are loaded on the owner's PC from `local-node/private/`.
 - Never create, read or edit anything inside `local-node/private/`.
 - The committed character file is `CHARACTER.sample.md` only.
 

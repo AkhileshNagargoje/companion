@@ -58,7 +58,7 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 
 ## Backend plumbing
 
-- [ ] **P-05 Durable Object + storage** (`companion.ts`, `storage.ts`) — one DO per user; SQLite tables for state, mood, turns, summary, facts; `alarm()` scheduled 30 min after the last message.
+- [ ] **P-05 Durable Object + storage** (`companion.ts`, `storage.ts`) — one DO per user; SQLite tables for state, mood, turns, summary, facts; `alarm()` scheduled 30 min after the last message. This store is for safe mode only. Private sessions use `createPrivateStore` (`private-store.ts`, already built); setup is in `local-node/README.md`.
   Needs: F-02.
 - [ ] **P-06 Vectorize helpers** (`vectors.ts`) — insert / query / delete, always scoped to the user's namespace.
 - [ ] **P-07 Gateway** (`workers/gateway/`) — auth, Turnstile, per-user daily cap (40), session mode, forward to DO, streaming.
@@ -70,13 +70,13 @@ Order = build order. A task's **Needs** must be merged first. IDs: `F-` foundati
 ## Front end
 
 - [ ] **P-11 Chat UI** — streaming replies, typing indicator, mobile-friendly.
-- [ ] **P-12 Login + signup** — 18+ confirmation, privacy notice (Gemini free tier uses chats).
+- [ ] **P-12 Login + signup** — 18+ confirmation, privacy notice: normal chats are processed by Cloudflare, which does not train on them (`DESIGN.md` 8 and 9).
 - [ ] **P-13 "What she remembers" page** — view, edit, delete facts.
 - [ ] **P-14 Settings** — delete-all-my-data button, notification opt-in.
 
 ## Test harness
 
-- [ ] **P-15 Conversation runner + scorer** — runs `tests/conversations/*.yaml` against the mock model in CI, and against real models on demand (manual, never in CI).
+- [ ] **P-15 Conversation runner + scorer** — runs `tests/conversations/*.yaml` against the mock model in CI, and against real models on demand (manual, never in CI). The format is in `tests/conversations/README.md`.
 
 ---
 

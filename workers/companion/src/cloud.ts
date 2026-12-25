@@ -12,8 +12,11 @@ export interface CloudModel {
   model: string;
   /** From Worker secrets. Never logged. */
   apiKey: string;
-  /** How much the model may think first. Keep it as low as the model allows. */
-  reasoningEffort?: "none" | "minimal" | "low";
+  /**
+   * How much the model may think first. Keep it as low as the model allows.
+   * "off" is for Workers AI, where Gemma and GLM ignore `reasoning_effort` and need their own switch.
+   */
+  reasoningEffort?: "off" | "none" | "minimal" | "low";
   headers?: Record<string, string>;
 }
 
@@ -107,12 +110,15 @@ export function createCloud(config: CloudConfig): Provider {
 
 function toBody({ model, reasoningEffort }: CloudModel, req: ModelRequest): object {
   const schema = SCHEMAS[req.task];
+  const thinks = reasoningEffort !== "off" && reasoningEffort !== "none";
   return {
     model,
     // Groq cannot stream an answer with a fixed JSON format.
     stream: !schema,
-    max_tokens: req.maxTokens + (reasoningEffort === "none" ? 0 : ROOM_FOR_THINKING),
-    ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+    max_tokens: req.maxTokens + (thinks ? ROOM_FOR_THINKING : 0),
+    ...(reasoningEffort === "off"
+      ? { chat_template_kwargs: { enable_thinking: false } }
+      : reasoningEffort && { reasoning_effort: reasoningEffort }),
     // Chat keeps the model's own temperature. Background jobs should be steady, not creative.
     ...(req.task !== "chat" && { temperature: 0.2 }),
     ...(schema && { response_format: { type: "json_schema", json_schema: { name: req.task, strict: true, schema: withoutLimits(schema) } } }),

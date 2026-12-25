@@ -58,6 +58,13 @@ describe("request", () => {
     expect(does_not.calls[0]!.body.max_tokens).toBe(50);
   });
 
+  test("turns thinking off the way Workers AI needs it", async () => {
+    const { router, calls } = setup({ a: good("x") }, { reasoningEffort: "off" });
+    await router.complete(request());
+    expect(calls[0]!.body).toMatchObject({ chat_template_kwargs: { enable_thinking: false }, max_tokens: 50 });
+    expect(calls[0]!.body).not.toHaveProperty("reasoning_effort");
+  });
+
   test("asks for strict JSON in analysis and reflection", async () => {
     const { router, calls } = setup({ a: whole("{}") });
     expect((await router.complete(request({ task: "analysis" }))).text).toBe("{}");

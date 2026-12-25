@@ -1,7 +1,7 @@
 import { ModelUnavailable } from "@companion/shared";
 import type { ModelRequest, ModelTask } from "@companion/shared";
 import { describe, expect, test, vi } from "vitest";
-import { createCloud } from "./cloud.ts";
+import { createCloud, workersAiModels } from "./cloud.ts";
 import type { CloudModel } from "./cloud.ts";
 import { createRouter } from "./router.ts";
 
@@ -144,6 +144,13 @@ test("refuses private text even if it is called directly", async () => {
   expect(await reason(async () => { for await (const _ of cloud.stream(request({ mode: "private" }))); })).toBe("error");
   expect(send).not.toHaveBeenCalled();
   expect(calls).toEqual([]);
+});
+
+test("the normal setup uses one Workers AI model for every job, without thinking", () => {
+  const models = workersAiModels("acc", "k");
+  for (const task of ["chat", "analysis", "summary", "reflection"] as const) {
+    expect(models[task]).toEqual([{ baseUrl: "https://api.cloudflare.com/client/v4/accounts/acc/ai/v1", model: "@cf/google/gemma-4-26b-a4b-it", apiKey: "k", reasoningEffort: "off" }]);
+  }
 });
 
 test("embeds with Workers AI and rejects a wrong answer", async () => {

@@ -10,7 +10,7 @@ What we are building and how it works. Rules for agents: `AGENTS.md`. Tasks: `WO
 |---|---|
 | Users | Private beta, 10–20 friends |
 | Modes | **Safe mode** for everyone (romance, flirting, emotional depth, no explicit content). **Private mode** for the owner only, fully on the owner's PC |
-| Budget | ₹0 — Cloudflare free plan, Groq free tier, owner's laptop |
+| Budget | ₹0 — Cloudflare free plan, owner's laptop |
 | Language | English first; Hinglish later as its own phase |
 | Team | Lead (LLM side) + Partner (app side), code written with AI agents, public GitHub repo |
 
@@ -36,7 +36,7 @@ Companion Durable Object (one per user)
    └─ alarm(): reflection 30 min after the session goes idle
    │
    ├─ SAFE path    → Workers AI → chat, summary, reflection
-   │              → Groq       → analysis every 3 turns (backup: Workers AI)
+   │                 (Gemma 4)    and analysis every 3 turns; Groq optional
    │                 Workers AI → embeddings (bge-small) · Llama Guard
    │                 Vectorize  → memories (namespace = userId)
    │
@@ -65,7 +65,7 @@ D1: users, 18+ confirmation, owner allow-list, invites, audit log
 | Step | Safe mode | Private mode |
 |---|---|---|
 | Chat reply | Workers AI | Local 4B |
-| Analysis (facts, emotion, importance) | Groq, backup Workers AI | Local 4B, queued |
+| Analysis (facts, emotion, importance) | Workers AI (Groq optional) | Local 4B, queued |
 | Summary + reflection | Workers AI | Local 4B |
 | Embeddings | Workers AI | Local `nomic-embed` |
 | Memory store | Vectorize | Local SQLite + vectors on owner's PC |
@@ -187,7 +187,7 @@ A **voice bible** of 20 hand-written messages in her style. A few examples go in
 | Honesty | She says she is an AI if sincerely asked |
 | No manipulation | No guilt-trips, no jealousy, no unprompted messages unless opted in; she encourages real relationships |
 | Quota abuse | 40 messages/user/day, 300-token replies, persona declines off-topic tasks |
-| Privacy | "Delete all my data" wipes DO, D1 rows and vectors; beta users told which services process their chats (Cloudflare, Groq) |
+| Privacy | "Delete all my data" wipes DO, D1 rows and vectors; beta users told which services process their chats (Cloudflare, and Groq if it is added) |
 
 ---
 
@@ -196,7 +196,7 @@ A **voice bible** of 20 hand-written messages in her style. A few examples go in
 | Resource | Free limit (approx.) | Rule |
 |---|---|---|
 | Workers AI chat | 10k neurons/day, shared; roughly 500–1,000 messages (estimate) | Per-user cap; at the limit she is "sleepy" until tomorrow |
-| Groq analysis | 100 requests/day and 200k tokens/day per model | Batched every 3 turns |
+| Groq analysis (optional, not set up) | 100 requests/day and 200k tokens/day per model | Batched every 3 turns |
 | Workers AI embeddings + Llama Guard | Same 10k neurons/day as chat | Usage logged |
 | Vectorize | ~5M stored dimensions (~13k memories at 384-d) | Importance ≥ 6 only |
 | Workers | 100k requests/day, ~10 ms CPU each | Heavy work in `waitUntil` / alarms |

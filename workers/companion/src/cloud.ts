@@ -20,6 +20,17 @@ export interface CloudModel {
   headers?: Record<string, string>;
 }
 
+/** Her normal-mode model. Chosen on 25 December 2026 because it sounded most like her. */
+const SAFE_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+
+/** The normal setup: one Workers AI model for every job. Both values come from Worker secrets. */
+export function workersAiModels(accountId: string, apiKey: string): Record<ModelTask, CloudModel[]> {
+  const models: CloudModel[] = [
+    { baseUrl: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1`, model: SAFE_MODEL, apiKey, reasoningEffort: "off" },
+  ];
+  return { chat: models, analysis: models, summary: models, reflection: models };
+}
+
 export interface CloudConfig {
   /** In order of preference. The next one is tried when a model is out of quota or down. */
   models: Record<ModelTask, CloudModel[]>;

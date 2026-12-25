@@ -29,7 +29,7 @@ Full design: `DESIGN.md`. Task list: `WORK.md`. Shared types: `packages/shared/t
 | Language | TypeScript (strict), Node 20+ |
 | Backend | Cloudflare Workers, Durable Objects (SQLite storage), D1, Vectorize, Workers AI |
 | Front end | Cloudflare Pages (static, framework kept light) |
-| Safe-mode models | Workers AI (chat, summary, reflection), Groq (analysis, with Workers AI as backup) |
+| Safe-mode models | Gemma 4 26B on Workers AI for every job. Groq is optional, for analysis, if the daily limit gets tight |
 | Private-mode model | Ollama on the owner's PC, reached through Cloudflare Tunnel + Access |
 | Tests | Vitest + `@cloudflare/vitest-pool-workers`, mock model |
 | Tooling | Wrangler, npm workspaces, GitHub Actions |

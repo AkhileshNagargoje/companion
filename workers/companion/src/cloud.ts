@@ -7,7 +7,7 @@ import type { Provider } from "./router.ts";
 
 /** One cloud model behind an OpenAI-style `chat/completions` address. Gemini, Groq and Workers AI all offer it. */
 export interface CloudModel {
-  /** Without `/chat/completions`. Can be the service itself or Cloudflare AI Gateway. */
+  /** Without `/chat/completions`. The service itself, not Cloudflare AI Gateway, which keeps logs of chats. */
   baseUrl: string;
   model: string;
   /** From Worker secrets. Never logged. */

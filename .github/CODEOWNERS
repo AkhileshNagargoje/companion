@@ -1,0 +1,4 @@
+# Protected files require review from both Lead and Partner (see AGENTS.md & DESIGN.md)
+/packages/shared/                   @AkhileshNagargoje @siddhivpn-arch
+/workers/companion/src/router.ts    @AkhileshNagargoje @siddhivpn-arch
+/workers/companion/src/safety.ts    @AkhileshNagargoje @siddhivpn-arch

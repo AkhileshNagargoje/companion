@@ -12,11 +12,12 @@ import type {
 import { buildAnalysisRequest, parseAnalysis } from "./analysis.ts";
 import { parseCharacter } from "./character.ts";
 import { createCloud, workersAiModels } from "./cloud.ts";
+import { currentMood, updateMood } from "./emotion.ts";
 import { createLocalNode } from "./local-node.ts";
-import { createMemoryLogic, MIN_SIMILARITY } from "./memory.ts";
+import { acceptFactValue, createMemoryLogic, MIN_SIMILARITY } from "./memory.ts";
 import { applyReflection, newCompanionState } from "./personality.ts";
 import { createPrivateStore } from "./private-store.ts";
-import { buildPrompt, recentTurnCount } from "./prompt.ts";
+import { buildPrompt } from "./prompt.ts";
 import { buildReflectionRequest, parseReflection } from "./reflection.ts";
 import { createRouter } from "./router.ts";
 import { createSafeStorage } from "./storage.ts";
@@ -36,6 +37,11 @@ export interface CompanionEnv {
   CHARACTER_MD?: string;
 }
 
+export interface CompanionDeps {
+  router?: Router;
+  now?: () => Date;
+}
+
 interface CompanionChatPayload extends ChatRequest {
   userId: UserId;
   mode: Mode;
@@ -49,28 +55,35 @@ User: hey, long day today
 Her: ugh tell me about it, what happened?`;
 
 const STORAGE_META_USER = "meta:userId";
-const STORAGE_META_MODE = "meta:mode";
 const STORAGE_SESSION_PREFIX = "sessionMode:";
+const ANALYSE_TEXTS_NEEDED = LIMITS.analyseEveryTurns * 2;
+const MIN_REFLECT_TEXTS = 4;
+
+const analyseKey = (mode: Mode) => `count:analyse:${mode}`;
+const summaryKey = (mode: Mode) => `count:summary:${mode}`;
+const reflectKey = (mode: Mode) => `count:reflect:${mode}`;
 
 /**
  * One Durable Object per user. Holds safe-mode SQLite state, enforces per-session mode lock,
- * streams replies, and schedules reflection 30 minutes after the last message.
+ * streams replies, tracks per-mode counters, and schedules reflection 30 minutes after idle.
  */
 export class Companion {
   private readonly ctx: DurableObjectState;
   private readonly env: CompanionEnv;
+  private readonly customRouter: Router | undefined;
+  private readonly now: () => Date;
 
-  constructor(ctx: DurableObjectState, env: CompanionEnv) {
+  constructor(ctx: DurableObjectState, env: CompanionEnv, deps: CompanionDeps = {}) {
     this.ctx = ctx;
     this.env = env;
+    this.customRouter = deps.router;
+    this.now = deps.now ?? (() => new Date());
   }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const userId = url.searchParams.get("userId") ?? (await this.ctx.storage.get<UserId>(STORAGE_META_USER)) ?? "";
-    const mode = ((url.searchParams.get("mode") as Mode | null) ??
-      (await this.ctx.storage.get<Mode>(STORAGE_META_MODE)) ??
-      "safe") as Mode;
+    const mode = (url.searchParams.get("mode") as Mode | null) ?? "safe";
 
     if (request.method === "POST" && url.pathname === "/chat") {
       const payload = (await request.json()) as CompanionChatPayload;
@@ -96,8 +109,19 @@ export class Companion {
 
     if (request.method === "PATCH" && url.pathname.startsWith("/facts/")) {
       const id = decodeURIComponent(url.pathname.slice("/facts/".length));
-      const { value } = (await request.json()) as { value: string };
-      const updated = await store.updateFact(id, value);
+      const body = (await request.json().catch(() => null)) as { value?: unknown } | null;
+      if (!body || typeof body.value !== "string") {
+        return Response.json({ error: "bad_request", message: "invalid fact value" }, { status: 400 });
+      }
+      const existing = (await store.listFacts()).find((f) => f.id === id);
+      if (!existing) {
+        return Response.json({ error: "not_found", message: "fact not found" }, { status: 404 });
+      }
+      const accepted = acceptFactValue(existing.key, body.value);
+      if (accepted === null) {
+        return Response.json({ error: "bad_request", message: "fact rejected by safety rules" }, { status: 400 });
+      }
+      const updated = await store.updateFact(id, accepted);
       if (!updated) return Response.json({ error: "not_found", message: "fact not found" }, { status: 404 });
       return Response.json(updated);
     }
@@ -124,30 +148,38 @@ export class Companion {
     return Response.json({ error: "not_found", message: "not found" }, { status: 404 });
   }
 
-  /** Fires 30 minutes after the last message to reflect on the session and nudge traits/diary. */
+  /** Fires 30 minutes after the last message; reflects on each mode that has >= 4 new texts. */
   async alarm(): Promise<void> {
     const userId = await this.ctx.storage.get<UserId>(STORAGE_META_USER);
-    const mode = await this.ctx.storage.get<Mode>(STORAGE_META_MODE);
-    if (!userId || !mode) return;
+    if (!userId) return;
 
     const router = this.buildRouter();
-    const store = this.getStore(userId, mode, router);
-    const [state, turns] = await Promise.all([store.getState(), store.recentTurns(LIMITS.recentTurnsMax)]);
-    if (turns.length === 0) return;
+    for (const mode of ["safe", "private"] as const) {
+      const newCount = (await this.ctx.storage.get<number>(reflectKey(mode))) ?? 0;
+      if (newCount < MIN_REFLECT_TEXTS) continue;
 
-    try {
-      const req = buildReflectionRequest(mode, state, turns);
-      const res = await router.complete(req);
-      const parsed = parseReflection(res.text, turns);
-      if (!parsed) return;
+      try {
+        const store = this.getStore(userId, mode, router);
+        const [state, turns] = await Promise.all([store.getState(), store.recentTurns(newCount)]);
+        if (turns.length === 0) {
+          await this.ctx.storage.put(reflectKey(mode), 0);
+          continue;
+        }
 
-      const { state: nextState, diary } = applyReflection(state, parsed, new Date());
-      await store.saveState(nextState);
-      if (diary) {
-        await store.addMemories([diary]);
+        const req = buildReflectionRequest(mode, state, turns);
+        const res = await router.complete(req);
+        const parsed = parseReflection(res.text, turns);
+        if (parsed) {
+          const { state: nextState, diary } = applyReflection(state, parsed, this.now());
+          await store.saveState(nextState);
+          if (diary) {
+            await store.addMemories([diary]);
+          }
+        }
+        await this.ctx.storage.put(reflectKey(mode), 0);
+      } catch {
+        // Reflection is best-effort; private mode offline or model errors never fall back to cloud.
       }
-    } catch {
-      // Reflection is best-effort; private mode offline or model errors never fall back to cloud.
     }
   }
 
@@ -161,34 +193,11 @@ export class Companion {
     }
 
     await this.ctx.storage.put(STORAGE_META_USER, payload.userId);
-    await this.ctx.storage.put(STORAGE_META_MODE, lockedMode);
     await this.scheduleReflectionAlarm();
 
     const router = this.buildRouter();
-    const store = this.getStore(payload.userId, lockedMode, router);
-    const memoryLogic = createMemoryLogic({ minSimilarity: MIN_SIMILARITY[lockedMode] });
-
-    const [state, facts, recent, memories] = await Promise.all([
-      store.getState(),
-      store.listFacts(),
-      store.recentTurns(LIMITS.recentTurnsMax),
-      memoryLogic.recall(payload.text, store),
-    ]);
-
-    const character = parseCharacter(this.env.CHARACTER_MD ?? DEFAULT_CHARACTER_MD);
-    const promptTurns = recent.slice(-recentTurnCount(recent.length));
-    const req = buildPrompt({
-      mode: lockedMode,
-      tone: "normal",
-      character,
-      state,
-      facts,
-      memories,
-      turns: promptTurns,
-      message: payload.text,
-    });
-
     const encoder = new TextEncoder();
+
     const stream = new ReadableStream<Uint8Array>({
       start: async (controller) => {
         const send = (event: ChatEvent) => {
@@ -196,29 +205,73 @@ export class Companion {
         };
 
         try {
+          const store = this.getStore(payload.userId, lockedMode, router);
+          const memoryLogic = createMemoryLogic({ minSimilarity: MIN_SIMILARITY[lockedMode] });
+          const unsummarisedCount = (await this.ctx.storage.get<number>(summaryKey(lockedMode))) ?? 0;
+
+          const [rawState, facts, unsummarisedTurns, recentForDedup, memories] = await Promise.all([
+            store.getState(),
+            store.listFacts(),
+            unsummarisedCount > 0 ? store.recentTurns(unsummarisedCount) : Promise.resolve([] as ChatTurn[]),
+            store.recentTurns(LIMITS.recentTurnsMax),
+            memoryLogic.recall(payload.text, store),
+          ]);
+
+          const now = this.now();
+          const state = {
+            ...rawState,
+            mood: currentMood(rawState.mood, rawState.traits, now),
+          };
+
+          const herTurnId = `${payload.messageId}:her`;
+          const existingReply = recentForDedup.find((t) => t.id === herTurnId);
+          if (existingReply) {
+            send({ type: "text", text: existingReply.text });
+            send({
+              type: "done",
+              turn: existingReply,
+              mood: state.mood.label,
+              messagesLeftToday: LIMITS.messagesPerDay,
+            });
+            return;
+          }
+
+          const character = parseCharacter(this.env.CHARACTER_MD ?? DEFAULT_CHARACTER_MD);
+          const req = buildPrompt({
+            mode: lockedMode,
+            tone: "normal",
+            character,
+            state,
+            facts,
+            memories,
+            turns: unsummarisedTurns,
+            message: payload.text,
+          });
+
           let reply = "";
           for await (const chunk of router.generate(req)) {
             reply += chunk;
             send({ type: "text", text: chunk });
           }
 
-          const now = new Date().toISOString();
+          const at = this.now().toISOString();
           const userTurn: ChatTurn = {
             id: payload.messageId,
             sessionId: payload.sessionId,
             role: "user",
             text: payload.text,
-            at: now,
+            at,
           };
           const herTurn: ChatTurn = {
-            id: crypto.randomUUID(),
+            id: herTurnId,
             sessionId: payload.sessionId,
             role: "her",
             text: reply.trim(),
-            at: now,
+            at,
           };
 
-          this.ctx.waitUntil(this.afterReply(store, router, lockedMode, [...recent, userTurn, herTurn], userTurn, herTurn));
+          await store.addTurns([userTurn, herTurn]);
+          this.ctx.waitUntil(this.afterReply(store, router, lockedMode));
           send({ type: "done", turn: herTurn, mood: state.mood.label, messagesLeftToday: LIMITS.messagesPerDay });
         } catch (error) {
           const reason = error instanceof ModelUnavailable && error.reason === "offline" ? "busy" : "error";
@@ -241,36 +294,49 @@ export class Companion {
     });
   }
 
-  private async afterReply(
-    store: CompanionStore,
-    router: Router,
-    mode: Mode,
-    allRecent: ChatTurn[],
-    userTurn: ChatTurn,
-    herTurn: ChatTurn,
-  ): Promise<void> {
-    await store.addTurns([userTurn, herTurn]);
-    const memoryLogic = createMemoryLogic({ minSimilarity: MIN_SIMILARITY[mode] });
+  private async afterReply(store: CompanionStore, router: Router, mode: Mode): Promise<void> {
+    try {
+      const memoryLogic = createMemoryLogic({ minSimilarity: MIN_SIMILARITY[mode] });
 
-    if (allRecent.length % LIMITS.analyseEveryTurns === 0) {
-      const slice = allRecent.slice(-LIMITS.analyseEveryTurns);
-      const analysisRes = await router.complete(buildAnalysisRequest(mode, slice)).catch(() => null);
-      const parsed = analysisRes ? parseAnalysis(analysisRes.text) : null;
-      if (parsed) {
-        const { save, facts } = memoryLogic.decide(slice, parsed);
-        if (facts.length > 0) await store.saveFacts(facts);
-        if (save.length > 0) await store.addMemories(save);
-      }
-    }
+      const nextAnalyse = ((await this.ctx.storage.get<number>(analyseKey(mode))) ?? 0) + 2;
+      const nextSummary = ((await this.ctx.storage.get<number>(summaryKey(mode))) ?? 0) + 2;
+      const nextReflect = ((await this.ctx.storage.get<number>(reflectKey(mode))) ?? 0) + 2;
 
-    if (allRecent.length >= LIMITS.recentTurnsMax) {
-      const state = await store.getState();
-      const oldest = allRecent.slice(0, LIMITS.summariseEveryTurns);
-      const summaryRes = await router.complete(buildSummaryRequest(mode, state.summary, oldest)).catch(() => null);
-      const nextSummary = summaryRes ? parseSummary(summaryRes.text) : null;
-      if (nextSummary) {
-        await store.saveState({ ...state, summary: nextSummary });
+      await Promise.all([
+        this.ctx.storage.put(analyseKey(mode), nextAnalyse),
+        this.ctx.storage.put(summaryKey(mode), nextSummary),
+        this.ctx.storage.put(reflectKey(mode), nextReflect),
+      ]);
+
+      if (nextAnalyse >= ANALYSE_TEXTS_NEEDED) {
+        const slice = await store.recentTurns(nextAnalyse);
+        const analysisRes = await router.complete(buildAnalysisRequest(mode, slice)).catch(() => null);
+        const parsed = analysisRes ? parseAnalysis(analysisRes.text) : null;
+        if (parsed) {
+          const state = await store.getState();
+          const nextMood = updateMood(state.mood, state.traits, parsed, this.now());
+          await store.saveState({ ...state, mood: nextMood });
+
+          const { save, facts } = memoryLogic.decide(slice, parsed);
+          if (facts.length > 0) await store.saveFacts(facts);
+          if (save.length > 0) await store.addMemories(save);
+        }
+        await this.ctx.storage.put(analyseKey(mode), 0);
       }
+
+      if (nextSummary >= LIMITS.recentTurnsMax) {
+        const unsummarised = await store.recentTurns(nextSummary);
+        const oldest = unsummarised.slice(0, LIMITS.summariseEveryTurns);
+        const state = await store.getState();
+        const summaryRes = await router.complete(buildSummaryRequest(mode, state.summary, oldest)).catch(() => null);
+        const nextText = summaryRes ? parseSummary(summaryRes.text) : null;
+        if (nextText) {
+          await store.saveState({ ...state, summary: nextText });
+          await this.ctx.storage.put(summaryKey(mode), Math.max(0, nextSummary - LIMITS.summariseEveryTurns));
+        }
+      }
+    } catch {
+      // Background jobs must never crash waitUntil or leak private text.
     }
   }
 
@@ -283,10 +349,12 @@ export class Companion {
   }
 
   private async scheduleReflectionAlarm(): Promise<void> {
-    await this.ctx.storage.setAlarm(Date.now() + LIMITS.reflectAfterIdleMinutes * 60_000);
+    await this.ctx.storage.setAlarm(this.now().getTime() + LIMITS.reflectAfterIdleMinutes * 60_000);
   }
 
   private buildRouter(): Router {
+    if (this.customRouter) return this.customRouter;
+
     const safe =
       this.env.CLOUDFLARE_ACCOUNT_ID && this.env.WORKERS_AI_KEY && this.env.AI
         ? createCloud({
@@ -330,6 +398,7 @@ export class Companion {
     return createSafeStorage({
       userId,
       sql: this.ctx.storage.sql as unknown as SqlExecutor,
+      now: this.now,
     });
   }
 }

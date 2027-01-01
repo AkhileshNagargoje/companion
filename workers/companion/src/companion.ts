@@ -45,6 +45,8 @@ export interface CompanionDeps {
 interface CompanionChatPayload extends ChatRequest {
   userId: UserId;
   mode: Mode;
+  /** Counted by the gateway. */
+  messagesLeftToday: number;
 }
 
 const DEFAULT_CHARACTER_MD = `## Who she is
@@ -231,7 +233,7 @@ export class Companion {
               type: "done",
               turn: existingReply,
               mood: state.mood.label,
-              messagesLeftToday: LIMITS.messagesPerDay,
+              messagesLeftToday: payload.messagesLeftToday,
             });
             return;
           }
@@ -272,7 +274,7 @@ export class Companion {
 
           await store.addTurns([userTurn, herTurn]);
           this.ctx.waitUntil(this.afterReply(store, router, lockedMode));
-          send({ type: "done", turn: herTurn, mood: state.mood.label, messagesLeftToday: LIMITS.messagesPerDay });
+          send({ type: "done", turn: herTurn, mood: state.mood.label, messagesLeftToday: payload.messagesLeftToday });
         } catch (error) {
           const reason = error instanceof ModelUnavailable && error.reason === "offline" ? "busy" : "error";
           const text =

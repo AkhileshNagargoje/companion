@@ -37,13 +37,15 @@ export interface GatewayStore {
   getSession(userId: UserId, sessionId: SessionId): Promise<Session | null>;
   saveSession(userId: UserId, session: Session): Promise<void>;
   getDailyCount(userId: UserId, istDate: string): Promise<number>;
+  /** Adds 1 in a single step and returns the new number. */
   incrementDailyCount(userId: UserId, istDate: string): Promise<number>;
   deleteAccountData(userId: UserId): Promise<void>;
 }
 
 export interface GatewayDeps {
   store: GatewayStore;
-  verifyTurnstile?: (token: string, ip: string | null) => Promise<boolean>;
+  /** Required, so the bot check can never be off by accident. */
+  verifyTurnstile: (token: string, ip: string | null) => Promise<boolean>;
   now?: () => Date;
 }
 
@@ -76,6 +78,14 @@ function parseModeParam(raw: string | null): Mode | null {
   return null;
 }
 
+/** Returns null unless it holds only known settings with the right type. */
+function readSettings(raw: unknown): Partial<Settings> | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const { allowHerToMessageFirst, ...unknown } = raw as Record<string, unknown>;
+  if (typeof allowHerToMessageFirst !== "boolean" || Object.keys(unknown).length > 0) return null;
+  return { allowHerToMessageFirst };
+}
+
 /** Verifies a Cloudflare Turnstile token against Cloudflare's siteverify endpoint. */
 export async function verifyTurnstileToken(
   token: string,
@@ -101,6 +111,15 @@ export async function verifyTurnstileToken(
  */
 export function createGateway({ store, verifyTurnstile, now = () => new Date() }: GatewayDeps) {
   return async function handleRequest(request: Request, env: GatewayEnv): Promise<Response> {
+    try {
+      return await route(request, env);
+    } catch {
+      // The reason is left out on purpose: it could hold private text or an address.
+      return apiError(500, "server_error", "something went wrong, please try again");
+    }
+  };
+
+  async function route(request: Request, env: GatewayEnv): Promise<Response> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api")) {
       return apiError(404, "not_found", "not found");
@@ -142,15 +161,19 @@ export function createGateway({ store, verifyTurnstile, now = () => new Date() }
     }
 
     if (request.method === "PATCH" && url.pathname === "/api/settings") {
-      const patch = (await request.json().catch(() => null)) as Partial<Settings> | null;
-      if (!patch || typeof patch !== "object") {
-        return apiError(400, "bad_request", "invalid settings payload");
-      }
+      const patch = readSettings(await request.json().catch(() => null));
+      if (!patch) return apiError(400, "bad_request", "invalid settings payload");
       return Response.json(await store.updateSettings(user.userId, patch));
     }
 
     if (request.method === "DELETE" && url.pathname === "/api/account") {
-      await stub.fetch("https://companion.internal/", { method: "DELETE" });
+      // Private data first: it is on the owner's PC, which may be off. Login data goes last, so
+      // the user can still sign in and try again if anything fails.
+      for (const mode of user.privateModeAllowed ? ["private", "safe"] : ["safe"]) {
+        const query = new URLSearchParams({ userId: user.userId, mode });
+        const deleted = await stub.fetch(`https://companion.internal/?${query}`, { method: "DELETE" });
+        if (!deleted.ok) return apiError(500, "server_error", "could not delete everything, please try again");
+      }
       await store.deleteAccountData(user.userId);
       return new Response(null, { status: 204 });
     }
@@ -166,10 +189,9 @@ export function createGateway({ store, verifyTurnstile, now = () => new Date() }
       if (body.mode === "private" && !user.privateModeAllowed) {
         return apiError(403, "not_allowed", "private mode is owner-only");
       }
-      if (verifyTurnstile) {
-        const token = request.headers.get("cf-turnstile-response") ?? "";
-        const ok = await verifyTurnstile(token, request.headers.get("cf-connecting-ip"));
-        if (!ok) return apiError(403, "not_allowed", "bot check failed");
+      const token = request.headers.get("cf-turnstile-response") ?? "";
+      if (!(await verifyTurnstile(token, request.headers.get("cf-connecting-ip")))) {
+        return apiError(403, "not_allowed", "bot check failed");
       }
       const session: Session = {
         id: crypto.randomUUID(),
@@ -197,12 +219,12 @@ export function createGateway({ store, verifyTurnstile, now = () => new Date() }
         return apiError(403, "not_allowed", "private mode is owner-only");
       }
 
-      const used = await store.getDailyCount(user.userId, istDate);
-      if (used >= LIMITS.messagesPerDay) {
+      // Counts first and checks after, so messages sent at the same moment cannot pass the limit.
+      const used = await store.incrementDailyCount(user.userId, istDate);
+      if (used > LIMITS.messagesPerDay) {
         return sseStopped("daily_limit", DAILY_LIMIT_REPLY);
       }
 
-      await store.incrementDailyCount(user.userId, istDate);
       return stub.fetch("https://companion.internal/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -212,6 +234,7 @@ export function createGateway({ store, verifyTurnstile, now = () => new Date() }
           sessionId: body.sessionId,
           messageId: body.messageId,
           text: body.text,
+          messagesLeftToday: LIMITS.messagesPerDay - used,
         }),
       });
     }
@@ -252,5 +275,5 @@ export function createGateway({ store, verifyTurnstile, now = () => new Date() }
     }
 
     return apiError(404, "not_found", "not found");
-  };
+  }
 }

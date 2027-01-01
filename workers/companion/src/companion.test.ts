@@ -90,7 +90,7 @@ async function sendChat(
     new Request("https://companion.internal/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ userId, mode, sessionId, messageId, text }),
+      body: JSON.stringify({ userId, mode, sessionId, messageId, text, messagesLeftToday: 7 }),
     }),
   );
   return { status: res.status, events: await readSse(res) };
@@ -223,6 +223,7 @@ describe("Companion Durable Object", () => {
 
       const next = await sendChat(companion, { messageId: "sad-4", text: "still down" });
       const done = next.events.find((e) => e.type === "done");
+      expect(done).toMatchObject({ messagesLeftToday: 7 });
       expect(done?.type === "done" && ["sad", "worried"].includes(done.mood)).toBe(true);
     } finally {
       fake.close();

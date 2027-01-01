@@ -3,6 +3,7 @@ import type {
   ChatEvent,
   ChatRequest,
   ChatTurn,
+  CompanionState,
   CompanionStore,
   Mode,
   Router,
@@ -72,6 +73,10 @@ export class Companion {
   private readonly env: CompanionEnv;
   private readonly customRouter: Router | undefined;
   private readonly now: () => Date;
+  /** Background jobs, one at a time. They wait for the model, so messages can arrive meanwhile. */
+  private jobs: Promise<unknown> = Promise.resolve();
+  /** Short storage steps that must not overlap. Never holds while a model is working. */
+  private steps: Promise<unknown> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: CompanionEnv, deps: CompanionDeps = {}) {
     this.ctx = ctx;
@@ -154,33 +159,31 @@ export class Companion {
     if (!userId) return;
 
     const router = this.buildRouter();
-    for (const mode of ["safe", "private"] as const) {
-      const newCount = (await this.ctx.storage.get<number>(reflectKey(mode))) ?? 0;
-      if (newCount < MIN_REFLECT_TEXTS) continue;
+    await this.inBackground(async () => {
+      for (const mode of ["safe", "private"] as const) {
+        // Reflection is best-effort. If the PC is off, the texts wait for the next time.
+        await this.reflect(userId, mode, router).catch(() => {});
+      }
+    });
+  }
 
-      try {
-        const store = this.getStore(userId, mode, router);
-        const [state, turns] = await Promise.all([store.getState(), store.recentTurns(newCount)]);
-        if (turns.length === 0) {
-          await this.ctx.storage.put(reflectKey(mode), 0);
-          continue;
-        }
-
-        const req = buildReflectionRequest(mode, state, turns);
-        const res = await router.complete(req);
-        const parsed = parseReflection(res.text, turns);
-        if (parsed) {
-          const { state: nextState, diary } = applyReflection(state, parsed, this.now());
-          await store.saveState(nextState);
-          if (diary) {
-            await store.addMemories([diary]);
-          }
-        }
-        await this.ctx.storage.put(reflectKey(mode), 0);
-      } catch {
-        // Reflection is best-effort; private mode offline or model errors never fall back to cloud.
+  private async reflect(userId: UserId, mode: Mode, router: Router): Promise<void> {
+    if ((await this.ctx.storage.get<number>(reflectKey(mode)) ?? 0) < MIN_REFLECT_TEXTS) return;
+    const store = this.getStore(userId, mode, router);
+    const turns = await this.waitingTurns(store, reflectKey(mode));
+    if (turns.length > 0) {
+      const res = await router.complete(buildReflectionRequest(mode, await store.getState(), turns));
+      const parsed = parseReflection(res.text, turns);
+      if (parsed) {
+        const diary = await this.oneStep(async () => {
+          const result = applyReflection(await store.getState(), parsed, this.now());
+          await store.saveState(result.state);
+          return result.diary;
+        });
+        if (diary) await store.addMemories([diary]);
       }
     }
+    await this.addToCount(reflectKey(mode), -turns.length);
   }
 
   private async handleChat(payload: CompanionChatPayload): Promise<Response> {
@@ -207,12 +210,11 @@ export class Companion {
         try {
           const store = this.getStore(payload.userId, lockedMode, router);
           const memoryLogic = createMemoryLogic({ minSimilarity: MIN_SIMILARITY[lockedMode] });
-          const unsummarisedCount = (await this.ctx.storage.get<number>(summaryKey(lockedMode))) ?? 0;
 
           const [rawState, facts, unsummarisedTurns, recentForDedup, memories] = await Promise.all([
             store.getState(),
             store.listFacts(),
-            unsummarisedCount > 0 ? store.recentTurns(unsummarisedCount) : Promise.resolve([] as ChatTurn[]),
+            this.waitingTurns(store, summaryKey(lockedMode)),
             store.recentTurns(LIMITS.recentTurnsMax),
             memoryLogic.recall(payload.text, store),
           ]);
@@ -270,8 +272,8 @@ export class Companion {
             at,
           };
 
-          await store.addTurns([userTurn, herTurn]);
-          this.ctx.waitUntil(this.afterReply(store, router, lockedMode));
+          await this.saveTurns(store, lockedMode, userTurn, herTurn);
+          this.ctx.waitUntil(this.inBackground(() => this.runJobs(store, router, lockedMode)));
           send({ type: "done", turn: herTurn, mood: state.mood.label, messagesLeftToday: LIMITS.messagesPerDay });
         } catch (error) {
           const reason = error instanceof ModelUnavailable && error.reason === "offline" ? "busy" : "error";
@@ -294,50 +296,83 @@ export class Companion {
     });
   }
 
-  private async afterReply(store: CompanionStore, router: Router, mode: Mode): Promise<void> {
-    try {
-      const memoryLogic = createMemoryLogic({ minSimilarity: MIN_SIMILARITY[mode] });
-
-      const nextAnalyse = ((await this.ctx.storage.get<number>(analyseKey(mode))) ?? 0) + 2;
-      const nextSummary = ((await this.ctx.storage.get<number>(summaryKey(mode))) ?? 0) + 2;
-      const nextReflect = ((await this.ctx.storage.get<number>(reflectKey(mode))) ?? 0) + 2;
-
-      await Promise.all([
-        this.ctx.storage.put(analyseKey(mode), nextAnalyse),
-        this.ctx.storage.put(summaryKey(mode), nextSummary),
-        this.ctx.storage.put(reflectKey(mode), nextReflect),
-      ]);
-
-      if (nextAnalyse >= ANALYSE_TEXTS_NEEDED) {
-        const slice = await store.recentTurns(nextAnalyse);
-        const analysisRes = await router.complete(buildAnalysisRequest(mode, slice)).catch(() => null);
-        const parsed = analysisRes ? parseAnalysis(analysisRes.text) : null;
-        if (parsed) {
-          const state = await store.getState();
-          const nextMood = updateMood(state.mood, state.traits, parsed, this.now());
-          await store.saveState({ ...state, mood: nextMood });
-
-          const { save, facts } = memoryLogic.decide(slice, parsed);
-          if (facts.length > 0) await store.saveFacts(facts);
-          if (save.length > 0) await store.addMemories(save);
-        }
-        await this.ctx.storage.put(analyseKey(mode), 0);
+  /** Saves one exchange and counts it for the background jobs. A resent message counts once. */
+  private saveTurns(store: CompanionStore, mode: Mode, userTurn: ChatTurn, herTurn: ChatTurn): Promise<void> {
+    return this.oneStep(async () => {
+      const saved = await store.recentTurns(LIMITS.recentTurnsMax);
+      if (saved.some((t) => t.id === herTurn.id)) return;
+      await store.addTurns([userTurn, herTurn]);
+      for (const key of [analyseKey(mode), summaryKey(mode), reflectKey(mode)]) {
+        await this.ctx.storage.put(key, ((await this.ctx.storage.get<number>(key)) ?? 0) + 2);
       }
+    });
+  }
 
-      if (nextSummary >= LIMITS.recentTurnsMax) {
-        const unsummarised = await store.recentTurns(nextSummary);
-        const oldest = unsummarised.slice(0, LIMITS.summariseEveryTurns);
-        const state = await store.getState();
-        const summaryRes = await router.complete(buildSummaryRequest(mode, state.summary, oldest)).catch(() => null);
-        const nextText = summaryRes ? parseSummary(summaryRes.text) : null;
-        if (nextText) {
-          await store.saveState({ ...state, summary: nextText });
-          await this.ctx.storage.put(summaryKey(mode), Math.max(0, nextSummary - LIMITS.summariseEveryTurns));
-        }
-      }
-    } catch {
-      // Background jobs must never crash waitUntil or leak private text.
+  /** The texts a job has not used yet, oldest first. */
+  private waitingTurns(store: CompanionStore, key: string): Promise<ChatTurn[]> {
+    return this.oneStep(async () => {
+      const count = (await this.ctx.storage.get<number>(key)) ?? 0;
+      return count > 0 ? store.recentTurns(count) : [];
+    });
+  }
+
+  /** Jobs subtract what they used, so texts that arrived meanwhile stay counted. */
+  private addToCount(key: string, change: number): Promise<void> {
+    return this.oneStep(async () => {
+      await this.ctx.storage.put(key, Math.max(0, ((await this.ctx.storage.get<number>(key)) ?? 0) + change));
+    });
+  }
+
+  /** Reads the newest state first, so one job never overwrites what another one saved. */
+  private changeState(store: CompanionStore, change: (state: CompanionState) => CompanionState): Promise<void> {
+    return this.oneStep(async () => store.saveState(change(await store.getState())));
+  }
+
+  private oneStep<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.steps.then(work);
+    this.steps = result.catch(() => {});
+    return result;
+  }
+
+  private inBackground(work: () => Promise<void>): Promise<void> {
+    // Background jobs must never crash waitUntil or leak private text.
+    const result = this.jobs.then(work).catch(() => {});
+    this.jobs = result;
+    return result;
+  }
+
+  private async runJobs(store: CompanionStore, router: Router, mode: Mode): Promise<void> {
+    await this.analyse(store, router, mode);
+    await this.summarise(store, router, mode);
+  }
+
+  private async analyse(store: CompanionStore, router: Router, mode: Mode): Promise<void> {
+    const turns = await this.waitingTurns(store, analyseKey(mode));
+    if (turns.length < ANALYSE_TEXTS_NEEDED) return;
+
+    const res = await router.complete(buildAnalysisRequest(mode, turns)).catch(() => null);
+    const parsed = res ? parseAnalysis(res.text) : null;
+    if (parsed) {
+      await this.changeState(store, (state) => ({ ...state, mood: updateMood(state.mood, state.traits, parsed, this.now()) }));
+      const { save, facts } = createMemoryLogic({ minSimilarity: MIN_SIMILARITY[mode] }).decide(turns, parsed);
+      if (facts.length > 0) await store.saveFacts(facts);
+      if (save.length > 0) await store.addMemories(save);
     }
+    await this.addToCount(analyseKey(mode), -turns.length);
+  }
+
+  private async summarise(store: CompanionStore, router: Router, mode: Mode): Promise<void> {
+    const turns = await this.waitingTurns(store, summaryKey(mode));
+    if (turns.length < LIMITS.recentTurnsMax) return;
+
+    const oldest = turns.slice(0, LIMITS.summariseEveryTurns);
+    const { summary: previous } = await store.getState();
+    const res = await router.complete(buildSummaryRequest(mode, previous, oldest)).catch(() => null);
+    const summary = res ? parseSummary(res.text) : null;
+    // If it failed, the texts stay counted and the next message tries again.
+    if (!summary) return;
+    await this.changeState(store, (state) => ({ ...state, summary }));
+    await this.addToCount(summaryKey(mode), -oldest.length);
   }
 
   private async lockSessionMode(sessionId: SessionId, requested: Mode): Promise<Mode> {

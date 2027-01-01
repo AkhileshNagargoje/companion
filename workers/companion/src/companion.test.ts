@@ -130,6 +130,75 @@ describe("Companion Durable Object", () => {
     }
   });
 
+  it("uses every message exactly once when messages arrive while she is still thinking", async () => {
+    const fake = makeFakeDurableState();
+    const mock = createMockModel({
+      summary: "They talked.",
+      analysis: { emotion: "sadness", intensity: "strong", facts: [], moments: [] },
+    });
+    const slow: typeof mock.router = {
+      ...mock.router,
+      async complete(req) {
+        await new Promise((done) => setTimeout(done, 12));
+        return mock.router.complete(req);
+      },
+    };
+    const companion = new Companion(fake.ctx, {} as CompanionEnv, { router: slow });
+    const total = 40;
+
+    try {
+      for (let i = 1; i <= total; i++) {
+        await sendChat(companion, { messageId: `m${i}`, text: `fast-${i}.` });
+        await new Promise((done) => setTimeout(done, 5));
+      }
+      await fake.flushWaitUntil();
+
+      const sent = (task: string) => mock.calls.requests.filter((r) => r.task === task).map((r) => JSON.stringify(r.messages));
+      const times = (texts: string[], i: number) => texts.filter((t) => t.includes(`fast-${i}.`)).length;
+      const [analysed, summarised] = [sent("analysis"), sent("summary")];
+      const waiting = (job: string) => (fake.kv.get(`count:${job}:safe`) as number) / 2;
+
+      for (let i = 1; i <= total; i++) {
+        expect(times(analysed, i), `message ${i} analysed`).toBe(i <= total - waiting("analyse") ? 1 : 0);
+        expect(times(summarised, i), `message ${i} summarised`).toBe(i <= total - waiting("summary") ? 1 : 0);
+      }
+      expect(waiting("analyse")).toBeLessThan(3);
+      expect(waiting("summary")).toBeLessThan(10);
+      expect(summarised.length).toBeLessThanOrEqual(7);
+
+      // The next prompt holds exactly what is not in the summary yet.
+      const notSummarised = waiting("summary");
+      await sendChat(companion, { messageId: "last", text: "done" });
+      const prompt = sent("chat").at(-1)!;
+      for (let i = 1; i <= total; i++) expect(prompt.includes(`fast-${i}.`)).toBe(i > total - notSummarised);
+    } finally {
+      fake.close();
+    }
+  });
+
+  it("looks back only on new texts, and counts a message sent twice at once only once", async () => {
+    const fake = makeFakeDurableState();
+    const mock = createMockModel();
+    const companion = new Companion(fake.ctx, {} as CompanionEnv, { router: mock.router });
+    const lookBacks = () => mock.calls.requests.filter((r) => r.task === "reflection").map((r) => JSON.stringify(r.messages));
+
+    try {
+      await Promise.all([1, 2].map(() => sendChat(companion, { messageId: "a", text: "first-chat" })));
+      expect(fake.kv.get("count:reflect:safe")).toBe(2);
+      await sendChat(companion, { messageId: "b", text: "still here" });
+      await companion.alarm();
+      await companion.alarm();
+      expect(lookBacks()).toHaveLength(1);
+
+      for (const id of ["c", "d"]) await sendChat(companion, { messageId: id, text: "second-chat" });
+      await companion.alarm();
+      expect(lookBacks()).toHaveLength(2);
+      expect(lookBacks()[1]).not.toContain("first-chat");
+    } finally {
+      fake.close();
+    }
+  });
+
   it("updates her mood after a sad chat", async () => {
     const fake = makeFakeDurableState();
     const mock = createMockModel({
